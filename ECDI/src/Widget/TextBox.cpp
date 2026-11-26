@@ -1,5 +1,7 @@
 #include "ECDI/Widget/TextBox.h"
 
+#include "ECDI/Animation/AnimationManager.h"
+#include "ECDI/Animation/Easing.h"
 #include "ECDI/Core/ECDIAssert.h"
 #include "ECDI/Core/UTF8.h"
 #include "ECDI/Window/Window.h"
@@ -16,6 +18,7 @@
 #include "ECDI/Widget/ScrollBar.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>     // std::ceil（多行 preferred 的取整——见 MultilinePreferred）
 #include <memory>
 #include <utility>
@@ -48,7 +51,11 @@ void TextBox::CreateVerticalScrollBar(){
 	// 条 → 容器：仅**用户操作**（拖拽 / 轨道翻页）驱动的偏移变化——
 	// ScrollBar::SetOffset 不回触发自身回调 ⇒ 无递归环（K10）
 	m_vBar->SetOnOffsetChanged([this](int offset){
+		if (Window* window = GetWindow()){
+			window->GetAnimationManager().Cancel(m_scrollAnimTokenY);
+		}
 		m_scrollOffsetY = static_cast<float>(offset);
+		m_targetScrollOffsetY = m_scrollOffsetY;
 		Invalidate();
 		SyncTextInputCaret();   // 5.6 债务兑现：候选窗位置与滚动联动（同 OnMouseWheel:454-455）
 	});
@@ -252,6 +259,7 @@ void TextBox::SetSize(int w, int h){
 
 void TextBox::OnFocusGained(){
 	m_showCaret = true;
+	AnimateFocusTo(ShowFocusRect() ? 1.0f : 0.0f);
 	Invalidate();
 	SyncTextInputCaret();   // 5.6 v1.0.3：获焦 → 懒创建系统 caret + 初始位置（双通道）
 	// 8.5.1：获焦 → 启动光标闪烁定时器（平台层产生——TextBox 只提供 id/周期，不碰平台细节）
@@ -262,6 +270,7 @@ void TextBox::OnFocusGained(){
 
 void TextBox::OnFocusLost(){
 	m_showCaret = false;
+	AnimateFocusTo(0.0f);
 	Invalidate();
 	// 5.6 v1.0.3：失焦 → 销毁系统 caret（IME 候选窗回默认——fail-safe）
 	if (Window* window = GetWindow()){
@@ -269,6 +278,28 @@ void TextBox::OnFocusLost(){
 		// 8.5.1：失焦 → 停止光标闪烁定时器（顺序 = 旧 OnFocusLost → 新 OnFocusGained，已核实 Window.cpp）
 		window->GetPlatformWindow().StopTimer(kCaretBlinkTimer);
 	}
+}
+
+void TextBox::AnimateFocusTo(float target){
+	Window* window = GetWindow();
+	if (std::fabs(target - m_displayedFocusAlpha) < 0.001f){
+		m_displayedFocusAlpha = target;
+		if (window != nullptr){
+			window->GetAnimationManager().Cancel(m_focusAnimToken);
+		}
+		return;
+	}
+	if (window == nullptr){
+		m_displayedFocusAlpha = target;
+		return;
+	}
+	window->GetAnimationManager().Start(
+		m_focusAnimToken,
+		m_displayedFocusAlpha,
+		target,
+		std::chrono::milliseconds(kFocusTransitionMs),
+		Easing::EaseOut,
+		[this](float a){ m_displayedFocusAlpha = a; });
 }
 
 // ── 编辑操作（5.5.1.3：码点级编辑——UTF-8 变长不切字）──
@@ -664,6 +695,10 @@ void TextBox::EnsureCaretVisible(){
 			m_scrollOffsetY = caretBottom - GetTextAreaHeight();   // 下边界：滚到光标底
 		m_scrollOffsetY = (std::clamp)(m_scrollOffsetY, 0.0f, GetMaxScrollOffset());
 	}
+	m_targetScrollOffsetY = m_scrollOffsetY;
+	if (Window* window = GetWindow()){
+		window->GetAnimationManager().Cancel(m_scrollAnimTokenY);
+	}
 
 	// 9.5 R1 横向（跟手模式——光标驱动，无上限；与垂直边界同构）
 	// caretX = 行内前缀宽（逻辑 x，相对文本起点——与 CalculateCaretPosition 同源测量）
@@ -762,11 +797,42 @@ void TextBox::OnMouseWheel(const MouseWheelEvent& event){
 	// 行表重建（键守卫）——GetMaxScrollOffset 依赖 m_lines，同 EnsureCaretVisible 契约
 	RecalculateLines();   // 键守卫在体内：命中 ⇒ 零测量返回
 	// 滚轮：向上（delta>0）内容上移（scrollOffsetY 减小）——自然方向
-	m_scrollOffsetY -= static_cast<float>(event.GetDelta()) / 120.0f * kScrollLinePx;
-	m_scrollOffsetY = (std::clamp)(m_scrollOffsetY, 0.0f, GetMaxScrollOffset());
-	Invalidate();
-	SyncTextInputCaret();   // 5.6 债务兑现：候选窗位置与滚动联动
-	SyncScrollBar();        // scrollbar-placement-and-appearance：滚轮改 offset → 条即刻跟随（T5）
+	const float nextTarget = (std::clamp)(
+		m_targetScrollOffsetY - static_cast<float>(event.GetDelta()) / 120.0f * kScrollLinePx,
+		0.0f,
+		GetMaxScrollOffset());
+	AnimateScrollYTo(nextTarget);
+}
+
+void TextBox::AnimateScrollYTo(float targetY){
+	m_targetScrollOffsetY = (std::clamp)(targetY, 0.0f, GetMaxScrollOffset());
+
+	Window* window = GetWindow();
+	if (window == nullptr){
+		m_scrollOffsetY = m_targetScrollOffsetY;
+		Invalidate();
+		SyncTextInputCaret();   // 5.6 债务兑现：候选窗位置与滚动联动
+		SyncScrollBar();        // scrollbar-placement-and-appearance：滚轮改 offset → 条即刻跟随（T5）
+		return;
+	}
+
+	if (std::fabs(m_targetScrollOffsetY - m_scrollOffsetY) < 0.01f){
+		m_scrollOffsetY = m_targetScrollOffsetY;
+		window->GetAnimationManager().Cancel(m_scrollAnimTokenY);
+		return;
+	}
+
+	window->GetAnimationManager().Start(
+		m_scrollAnimTokenY,
+		m_scrollOffsetY,
+		m_targetScrollOffsetY,
+		std::chrono::milliseconds(kSmoothScrollDurationMs),
+		Easing::EaseOut,
+		[this](float v){
+			m_scrollOffsetY = (std::clamp)(v, 0.0f, GetMaxScrollOffset());
+			SyncTextInputCaret();
+			SyncScrollBar();
+		});
 }
 
 // ── 光标几何（5.6 提取：与点击定位同源——CalculateTextPosition 单一入口）──
@@ -1496,10 +1562,12 @@ void TextBox::OnPaint(PaintContext& ctx, int x, int y){
 	}
 
 	// 2. 焦点框（点线——ShowFocusRect 开关默认显示；颜色来自 Style.border 单一真相；
-	// P1：radius 参数改 cornerRadius——圆角输入框焦点框贴圆角，Button 9.5 R4 先例）
-	if (HasFocus() && ShowFocusRect()){
+	// 透明度随 m_displayedFocusAlpha 淡入/淡出）
+	if (m_displayedFocusAlpha > 0.001f && ShowFocusRect()){
 
-		ctx.DrawFocusRect(Rect{ fx, fy, fw, fh }, radius, m_style.border.value);
+		Color focusColor = m_style.border.value;
+		focusColor.a *= m_displayedFocusAlpha;
+		ctx.DrawFocusRect(Rect{ fx, fy, fw, fh }, radius, focusColor);
 
 	}
 

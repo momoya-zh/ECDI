@@ -1,6 +1,8 @@
 ﻿#include "RunAllTests.h"
 #include "TestFramework.h"
 
+#include "ECDI/Animation/AnimationManager.h"
+#include "ECDI/Application/Application.h"
 #include "ECDI/Core/Color.h"
 #include "ECDI/Core/Point.h"
 #include "ECDI/Core/Size.h"
@@ -9,6 +11,7 @@
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonUpEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseMoveEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseWheelEvent.h"
+#include "ECDI/Render/BackendFactory.h"
 #include "ECDI/Render/PaintContext.h"
 #include "ECDI/Render/RenderCommand.h"
 #include "ECDI/Theme/DefaultTheme.h"
@@ -17,8 +20,10 @@
 #include "ECDI/Widget/ScrollBar.h"
 #include "ECDI/Widget/ScrollView.h"
 #include "ECDI/Widget/Widget.h"
+#include "ECDI/Window/Window.h"
 #include "Render/RecordingBackend.h"
 
+#include <chrono>
 #include <memory>
 #include <utility>
 #include <variant>
@@ -66,6 +71,8 @@ public:
 	using ScrollBar::OnMouseButtonDown;
 	using ScrollBar::OnMouseButtonUp;
 	using ScrollBar::OnMouseMove;
+	using ScrollBar::OnMouseLeave;
+	using ScrollBar::OnPaint;
 
 	using ScrollBar::ScrollBar;   ///< 继承朝向构造
 
@@ -726,6 +733,119 @@ void TestScrollViewBarThicknessAxesAreIndependent(){
 	EXPECT_TRUE(vWidth != hHeight);   // ★ 旧行为（单轴厚度）下两者恒相等 ⇒ 必红
 }
 
+// ── 滑块颜色/透明度过渡 ──────────────────────────────────────
+
+void TestScrollBarThumbColorAndOpacityTransition(){
+	Application app;
+	Window& window = app.Create("ECDI_ScrollBarAnim_Test", 400, 300, CreateDefaultRenderServices());
+
+	auto barPtr = std::make_unique<TestableScrollBar>(ScrollBar::Orientation::Vertical);
+	TestableScrollBar* bar = barPtr.get();
+	bar->SetSize(12, 200);
+	bar->SetRange(400, 200);
+
+	const Color normal  = Color::FromRGBA8(100, 110, 120, 100);
+	const Color hover   = Color::FromRGBA8(180, 190, 200, 200);
+	const Color pressed = Color::FromRGBA8(220, 230, 240, 255);
+	bar->SetStyle(ScrollBarStyleOverride{
+		.thumbColor        = normal,
+		.thumbHoverColor   = hover,
+		.thumbPressedColor = pressed,
+	});
+	window.GetRootWidget().AddChild(std::move(barPtr));
+
+	auto paintThumbColor = [bar]() -> Color{
+		RecordingBackend measurer;
+		CommandBuffer commands;
+		PaintContext ctx(commands, measurer);
+		bar->OnPaint(ctx, 0, 0);
+		for (const auto& cmd : commands){
+			if (const auto* rr = std::get_if<DrawRoundedRectCommand>(&cmd)){
+				return rr->color;
+			}
+		}
+		return Color{};
+	};
+
+	EXPECT_EQ(paintThumbColor(), normal);
+
+	// 1) Hover 进入滑块 → 启动颜色与透明度过渡
+	bar->OnMouseMove(MouseMoveEvent(nullptr, 6, 10));
+	AnimationManager& anim = window.GetAnimationManager();
+	EXPECT_TRUE(anim.HasActive());
+
+	anim.Tick(std::chrono::milliseconds(75));
+	const Color midHover = paintThumbColor();
+	EXPECT_TRUE(midHover.r > normal.r && midHover.r < hover.r);
+	EXPECT_TRUE(midHover.a > normal.a && midHover.a < hover.a);
+
+	anim.Tick(std::chrono::milliseconds(100));
+	EXPECT_FALSE(anim.HasActive());
+	EXPECT_EQ(paintThumbColor(), hover);
+
+	// 2) 按下进入拖拽 → 平滑过渡到 pressed
+	bar->OnMouseButtonDown(MouseButtonDownEvent(nullptr, 6, 10, MouseButton::Left));
+	EXPECT_TRUE(anim.HasActive());
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_EQ(paintThumbColor(), pressed);
+
+	// 3) 松开鼠标并离开 → 回到 normal
+	bar->OnMouseButtonUp(MouseButtonUpEvent(nullptr, 6, 10, MouseButton::Left));
+	bar->OnMouseLeave();
+	anim.Tick(std::chrono::milliseconds(200));
+	const Color endNormal = paintThumbColor();
+	EXPECT_NEAR(endNormal.r, normal.r, kEps);
+	EXPECT_NEAR(endNormal.g, normal.g, kEps);
+	EXPECT_NEAR(endNormal.b, normal.b, kEps);
+	EXPECT_NEAR(endNormal.a, normal.a, kEps);
+
+	window.Release();
+}
+
+// ── ScrollView 滚轮平滑滚动 ──────────────────────────────────
+
+void TestScrollViewSmoothWheelScroll(){
+	Application app;
+	Window& window = app.Create("ECDI_ScrollViewSmooth_Test", 400, 300, CreateDefaultRenderServices());
+
+	auto svPtr = std::make_unique<TestableScrollView>();
+	TestableScrollView* sv = svPtr.get();
+	sv->SetSize(200, 100);
+	sv->SetContentExtent(180, 400);   // maxOffsetY = 300
+	sv->SetScrollStep(60);
+	window.GetRootWidget().AddChild(std::move(svPtr));
+
+	AnimationManager& anim = window.GetAnimationManager();
+
+	// ① 单次滚轮：启动平滑滚动（不瞬间跳到 60）
+	sv->OnMouseWheel(MouseWheelEvent(nullptr, 0, 0, -120));
+	EXPECT_TRUE(anim.HasActive());
+	EXPECT_EQ(sv->GetScrollOffsetY(), 0);
+
+	anim.Tick(std::chrono::milliseconds(90));
+	const int midOffset = sv->GetScrollOffsetY();
+	EXPECT_TRUE(midOffset > 0 && midOffset < 60);
+	EXPECT_EQ(sv->GetVerticalScrollBar()->GetOffset(), midOffset);
+
+	// ② 动画途中再滚一格：目标叠加到 120，从当前偏移继续平滑过渡
+	sv->OnMouseWheel(MouseWheelEvent(nullptr, 0, 0, -120));
+	EXPECT_TRUE(anim.HasActive());
+
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_FALSE(anim.HasActive());
+	EXPECT_EQ(sv->GetScrollOffsetY(), 120);
+	EXPECT_EQ(sv->GetVerticalScrollBar()->GetOffset(), 120);
+
+	// ③ 拖拽/直接 SetContentOffset 立即到位并取消平滑动画
+	sv->OnMouseWheel(MouseWheelEvent(nullptr, 0, 0, -120));
+	EXPECT_TRUE(anim.HasActive());
+	sv->SetContentOffset(0, 250);
+	EXPECT_FALSE(anim.HasActive());
+	EXPECT_EQ(sv->GetScrollOffsetY(), 250);
+
+	window.Release();
+}
+
 } // anonymous namespace
 
 void ECDI::Test::RegisterScrollViewTests()
@@ -749,6 +869,8 @@ void ECDI::Test::RegisterScrollViewTests()
 	GetTestRegistry().Add("ScrollView.BarThicknessAxisSwapped",          &TestScrollViewBarThicknessAxisSwapped);
 	GetTestRegistry().Add("ScrollView.BarThicknessFromStyle",            &TestScrollViewBarThicknessFromStyle);
 	GetTestRegistry().Add("ScrollView.BarThicknessAxesAreIndependent",   &TestScrollViewBarThicknessAxesAreIndependent);
+	GetTestRegistry().Add("ScrollBar.ThumbColorAndOpacityTransition",    &TestScrollBarThumbColorAndOpacityTransition);
+	GetTestRegistry().Add("ScrollView.SmoothWheelScroll",                &TestScrollViewSmoothWheelScroll);
 }
 
 }

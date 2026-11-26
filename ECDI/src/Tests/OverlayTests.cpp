@@ -333,11 +333,12 @@ void TestOverlayNestedLifoAndCascadeClose() {
 	optB.onClosed = [&]{ closedB = true; };
 	window.ShowOverlay(std::move(btnB), optB);
 
-	// 关闭父浮层 A，子浮层 B 自动级联关闭且两者回调皆触发
+	// 关闭父浮层 A，子浮层 B 自动级联关闭；等待淡出动画结束后两者回调皆触发
 	EXPECT_TRUE(window.HideOverlay(rawA));
+	EXPECT_FALSE(window.HasActiveOverlay());
+	window.GetAnimationManager().Tick(std::chrono::milliseconds(200));
 	EXPECT_TRUE(closedA);
 	EXPECT_TRUE(closedB);
-	EXPECT_FALSE(window.HasActiveOverlay());
 
 	window.Release();
 }
@@ -797,6 +798,54 @@ void TestOverlayDestroyedOwnerOverlayCascadeClose() {
 	EXPECT_FALSE(probe.window->HasActiveOverlay());
 }
 
+void TestOverlayShowAndHideTransition() {
+	TestApp app;
+	auto& window = app.Create("OverlayTransition", 800, 600);
+
+	auto anchor = std::make_unique<Button>("Anchor");
+	anchor->SetPosition(50, 50);
+	anchor->SetSize(100, 30);
+	Button* anchorRaw = anchor.get();
+	window.GetRootWidget().AddChild(std::move(anchor));
+
+	bool closed = false;
+	auto tip = std::make_unique<Panel>();
+	tip->SetSize(120, 40);
+	tip->SetStyle(PanelStyleOverride{ .background = Color::FromRGBA8(30, 40, 50, 255) });
+	Panel* tipRaw = tip.get();
+
+	OverlayOptions opt;
+	opt.layer = OverlayLayer::Normal;
+	opt.anchorWidget = anchorRaw;
+	opt.placement = AnchorPlacement::Below;
+	opt.onClosed = [&]{ closed = true; };
+
+	EXPECT_TRUE(window.ShowOverlay(std::move(tip), opt));
+	AnimationManager& anim = window.GetAnimationManager();
+	EXPECT_TRUE(anim.HasActive());
+
+	// 推进到中间帧并绘制，确认透明度处于 (0, 1) 且已加载动画
+	anim.Tick(std::chrono::milliseconds(75));
+	EXPECT_TRUE(anim.HasActive());
+
+	// 推满进入动画
+	anim.Tick(std::chrono::milliseconds(150));
+	EXPECT_FALSE(anim.HasActive());
+
+	// 触发关闭：逻辑立即关闭（HasActiveOverlay == false 且 HitTest 跳过），但动画结束前尚未触发 onClosed
+	EXPECT_TRUE(window.HideOverlay(tipRaw));
+	EXPECT_FALSE(window.HasActiveOverlay());
+	EXPECT_FALSE(closed);
+	EXPECT_TRUE(anim.HasActive());
+
+	// 推满淡出动画：真正卸载并触发 onClosed
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_FALSE(anim.HasActive());
+	EXPECT_TRUE(closed);
+
+	window.Release();
+}
+
 } // namespace
 
 void ECDI::Test::RegisterOverlayTests() {
@@ -828,4 +877,5 @@ void ECDI::Test::RegisterOverlayTests() {
 	GetTestRegistry().Add("Overlay.DestroyedExemptWidget", &TestOverlayDestroyedExemptWidget);
 	GetTestRegistry().Add("Overlay.DestroyedSelfDetachedGraceful", &TestOverlayDestroyedSelfDetachedGraceful);
 	GetTestRegistry().Add("Overlay.DestroyedOwnerOverlayCascadeClose", &TestOverlayDestroyedOwnerOverlayCascadeClose);
+	GetTestRegistry().Add("Overlay.ShowAndHideTransition", &TestOverlayShowAndHideTransition);
 }

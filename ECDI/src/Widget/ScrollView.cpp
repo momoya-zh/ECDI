@@ -1,11 +1,16 @@
 ﻿#include "ECDI/Widget/ScrollView.h"
 
+#include "ECDI/Animation/AnimationManager.h"
+#include "ECDI/Animation/Easing.h"
 #include "ECDI/Core/ECDIAssert.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseWheelEvent.h"
 #include "ECDI/Widget/ScrollBar.h"
+#include "ECDI/Window/Window.h"
 #include "Widget/ScrollContent.h"   // 内部头（src 内相对 include——同 CaptionButton 先例）
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <memory>
 
 namespace ECDI{
@@ -114,6 +119,14 @@ void ScrollView::SetContentOffset(int x, int y){
 
 	const int cx = (std::clamp)(x, 0, GetMaxOffsetX());
 	const int cy = (std::clamp)(y, 0, GetMaxOffsetY());
+
+	m_targetOffsetX = cx;
+	m_targetOffsetY = cy;
+
+	if (Window* window = GetWindow()){
+		window->GetAnimationManager().Cancel(m_scrollAnimTokenX);
+		window->GetAnimationManager().Cancel(m_scrollAnimTokenY);
+	}
 
 	if (cx == m_offsetX && cy == m_offsetY){
 
@@ -309,8 +322,21 @@ void ScrollView::ApplyLayout(){
 void ScrollView::ClampOffset(){
 
 	// 不变式 C7：任意时刻 0 ≤ offset ≤ maxOffset
-	m_offsetX = (std::clamp)(m_offsetX, 0, GetMaxOffsetX());
-	m_offsetY = (std::clamp)(m_offsetY, 0, GetMaxOffsetY());
+	const int maxX = GetMaxOffsetX();
+	const int maxY = GetMaxOffsetY();
+	m_offsetX       = (std::clamp)(m_offsetX, 0, maxX);
+	m_offsetY       = (std::clamp)(m_offsetY, 0, maxY);
+	m_targetOffsetX = (std::clamp)(m_targetOffsetX, 0, maxX);
+	m_targetOffsetY = (std::clamp)(m_targetOffsetY, 0, maxY);
+
+	if (Window* window = GetWindow()){
+		if (m_offsetX == m_targetOffsetX){
+			window->GetAnimationManager().Cancel(m_scrollAnimTokenX);
+		}
+		if (m_offsetY == m_targetOffsetY){
+			window->GetAnimationManager().Cancel(m_scrollAnimTokenY);
+		}
+	}
 
 }
 
@@ -372,7 +398,69 @@ void ScrollView::OnMouseWheel(const MouseWheelEvent& event){
 	const int delta = static_cast<int>(static_cast<float>(event.GetDelta()) / 120.0f
 	                                   * static_cast<float>(m_step));
 
-	SetContentOffset(m_offsetX, m_offsetY - delta);   // 经唯一入口 ⇒ clamp + sync + Invalidate
+	const int targetX = (std::clamp)(m_targetOffsetX, 0, GetMaxOffsetX());
+	const int targetY = (std::clamp)(m_targetOffsetY - delta, 0, GetMaxOffsetY());
+
+	AnimateOffsetTo(targetX, targetY);
+
+}
+
+void ScrollView::AnimateOffsetTo(int targetX, int targetY){
+
+	const int cx = (std::clamp)(targetX, 0, GetMaxOffsetX());
+	const int cy = (std::clamp)(targetY, 0, GetMaxOffsetY());
+
+	m_targetOffsetX = cx;
+	m_targetOffsetY = cy;
+
+	Window* window = GetWindow();
+	if (window == nullptr){
+
+		// 无窗口（测试树/构造期）——瞬时到位（保持无头测试即时语义）
+		SetContentOffset(cx, cy);
+		return;
+
+	}
+
+	AnimationManager& anim = window->GetAnimationManager();
+
+	if (cx == m_offsetX){
+		anim.Cancel(m_scrollAnimTokenX);
+	}
+	else{
+		anim.Start(
+			m_scrollAnimTokenX,
+			static_cast<float>(m_offsetX),
+			static_cast<float>(cx),
+			std::chrono::milliseconds(kSmoothScrollDurationMs),
+			Easing::EaseOut,
+			[this](float v){
+				const int nextX = (std::clamp)(static_cast<int>(std::lround(v)), 0, GetMaxOffsetX());
+				if (nextX != m_offsetX){
+					m_offsetX = nextX;
+					SyncBars();
+				}
+			});
+	}
+
+	if (cy == m_offsetY){
+		anim.Cancel(m_scrollAnimTokenY);
+	}
+	else{
+		anim.Start(
+			m_scrollAnimTokenY,
+			static_cast<float>(m_offsetY),
+			static_cast<float>(cy),
+			std::chrono::milliseconds(kSmoothScrollDurationMs),
+			Easing::EaseOut,
+			[this](float v){
+				const int nextY = (std::clamp)(static_cast<int>(std::lround(v)), 0, GetMaxOffsetY());
+				if (nextY != m_offsetY){
+					m_offsetY = nextY;
+					SyncBars();
+				}
+			});
+	}
 
 }
 

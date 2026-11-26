@@ -285,12 +285,13 @@ void TestGDIBackendAlphaBlend()
 // 无纯墨。GL 链全原语消费（对照读数同文件）——#71 收口 = GDI 对齐 GL。
 namespace {
 
-/// @brief 墨迹统计（白底上的红系半透明墨）：inkCount / g 通道和 / 纯墨（g<=16 = 丢 alpha 特征）
+/// @brief 墨迹统计（白底上的红系半透明墨）：inkCount / g 通道和 / 纯墨（g<=16 = 丢 alpha 特征）/ 核心混合墨
 struct AlphaInkStat
 {
     int inkCount = 0;
     long gSum = 0;
     int pureInk = 0;
+    int coreBlended = 0;   // |g - 128| <= 12：满覆盖笔画中心按 a=0.5 混合（≈127）
 
     double GMean() const { return inkCount > 0 ? static_cast<double>(gSum) / inkCount : -1.0; }
 };
@@ -308,6 +309,7 @@ AlphaInkStat ScanAlphaInk(HDC dc, int x0, int y0, int x1, int y1)
             ++st.inkCount;
             st.gSum += GetGValue(c);
             if (GetGValue(c) <= 16) ++st.pureInk;
+            if (std::abs(static_cast<int>(GetGValue(c)) - 128) <= 12) ++st.coreBlended;
         }
     }
     return st;
@@ -350,12 +352,13 @@ void TestGDIBackendTextAlphaConsumed()
         backend.EndFrame();
 
         HDC dc = GetDC(hwnd);
-        const AlphaInkStat st = ScanAlphaInk(dc, 10, 10, 120, 50);
+        const AlphaInkStat st = ScanAlphaInk(dc, 10, 10, 190, 90);
         ReleaseDC(hwnd, dc);
 
         EXPECT_TRUE(st.inkCount > 30);                       // 有墨（字体光栅成功）
         EXPECT_EQ(st.pureInk, 0);                            // ★ 修复前恒纯红（红）
-        EXPECT_TRUE(st.GMean() > 90 && st.GMean() < 170);    // ≈127（探针实测 127.0）
+        EXPECT_TRUE(st.coreBlended > 10);                    // 笔画内部满覆盖像素混合在 ≈127
+        EXPECT_TRUE(st.GMean() > 90 && st.GMean() < 210);    // 96DPI 点阵 ≈127；高 DPI ClearType 含 AA 边缘 ≈171–182
     }
     DestroyWindow(hwnd);
 }

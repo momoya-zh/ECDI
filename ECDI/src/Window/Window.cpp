@@ -9,18 +9,56 @@
 #include "ECDI/Core/Logger.h"          // Phase 32：Degraded 不可请求 / Show 后配置期 Warning
 #include "ECDI/Core/Point.h"
 #include "ECDI/Core/String.h"
+#include "ECDI/Animation/Easing.h"
 #include "ECDI/EventSystem/Input/KeyBoard/KeyDownEvent.h"
 #include "ECDI/EventSystem/Window/WindowCloseRequsted.h"
 #include "ECDI/Render/PaintContext.h"
 
 #include <algorithm>   // Phase 32：std::clamp（tint → 清屏色的 ToByte 语义）
+#include <cmath>       // std::lround（浮层滑入位移取整）
 #include <cstdint>     // Phase 32：衬底清屏色 AABBGGRR
 #include <string>
 #include <memory>
 #include <system_error>
+#include <variant>
 #include <vector>
 
 namespace ECDI{
+
+namespace{
+
+	constexpr int   kOverlayTransitionMs = 150;   ///< 浮层/Tooltip 显隐淡入淡出时长（EaseOut）
+	constexpr float kOverlaySlidePx      = 6.0f;  ///< 锚点浮层轻量滑入/滑出距离（DIP）
+
+	void ComputeOverlaySlideOffset(const OverlayOptions& opts, float& outX, float& outY) noexcept{
+		outX = 0.0f;
+		outY = 0.0f;
+		if (opts.layer == OverlayLayer::Modal || opts.anchorWidget == nullptr){
+			return;
+		}
+		switch (opts.placement){
+			case AnchorPlacement::Below: outY = -kOverlaySlidePx; break;
+			case AnchorPlacement::Above: outY =  kOverlaySlidePx; break;
+			case AnchorPlacement::Left:  outX =  kOverlaySlidePx; break;
+			case AnchorPlacement::Right: outX = -kOverlaySlidePx; break;
+		}
+	}
+
+	void MultiplyCommandAlpha(RenderCommand& cmd, float alpha) noexcept{
+		std::visit([alpha](auto& c){
+			using T = std::decay_t<decltype(c)>;
+			if constexpr (std::is_same_v<T, DrawRectCommand>
+				|| std::is_same_v<T, DrawTextCommand>
+				|| std::is_same_v<T, DrawLineCommand>
+				|| std::is_same_v<T, DrawArcCommand>
+				|| std::is_same_v<T, DrawRoundedRectCommand>
+				|| std::is_same_v<T, DrawFocusRectCommand>){
+				c.color.a *= alpha;
+			}
+		}, cmd);
+	}
+
+}
 
 // ★★ 审计 M3 / M4（仅订正注释——不改行为）：本类的判空风格**故意不统一**，
 //   理由是两个成员的存在性保证**不同**：
@@ -235,7 +273,7 @@ void Window::PaintFrame()
 
 	// 步骤 5：浮层树绘制（Layer 1 —— 初始全客户区裁切栈，完全隔离主树局部 PushClip）
 	if (m_overlayRoot != nullptr && HasVisibleOverlays()) {
-		m_overlayRoot->Paint(ctx, 0, 0);
+		PaintOverlayTree(ctx);
 	}
 
 	SyncBackdropSurface();                            // Phase 32（D32-H）：衬底实际态 → 后端（变化才下发）
@@ -530,21 +568,39 @@ void Window::RequestClose(){
 Widget* Window::HitTestWindow(int x, int y) const noexcept {
 	// 1. 优先探测浮层树
 	if (m_overlayRoot != nullptr) {
-		// [A] 模态层最高优先
+		// [A] 模态层最高优先（跳过正在播关闭动画的浮层）
 		if (m_modalLayer != nullptr && m_modalLayer->GetChildCount() > 0) {
-			Widget* hit = m_modalLayer->HitTest(x, y);
-			if (hit != nullptr) {
-				return hit;
+			bool hasActiveModal = false;
+			for (size_t i = m_modalLayer->GetChildCount(); i > 0; --i) {
+				Widget* child = m_modalLayer->GetChildAt(i - 1);
+				if (IsOverlayClosing(child)) {
+					continue;
+				}
+				hasActiveModal = true;
+				const int localX = x - static_cast<int>(child->GetX());
+				const int localY = y - static_cast<int>(child->GetY());
+				if (Widget* hit = child->HitTest(localX, localY)) {
+					return hit;
+				}
 			}
 			// ★ 模态兜底：只要存在活动模态层，点击无论是否命中浮层实体，绝不回落主树！
-			return nullptr;
+			if (hasActiveModal) {
+				return nullptr;
+			}
 		}
 
-		// [B] 普通浮层层
+		// [B] 普通浮层层（跳过正在播关闭动画的浮层）
 		if (m_normalLayer != nullptr && m_normalLayer->GetChildCount() > 0) {
-			Widget* hit = m_normalLayer->HitTest(x, y);
-			if (hit != nullptr) {
-				return hit;
+			for (size_t i = m_normalLayer->GetChildCount(); i > 0; --i) {
+				Widget* child = m_normalLayer->GetChildAt(i - 1);
+				if (IsOverlayClosing(child)) {
+					continue;
+				}
+				const int localX = x - static_cast<int>(child->GetX());
+				const int localY = y - static_cast<int>(child->GetY());
+				if (Widget* hit = child->HitTest(localX, localY)) {
+					return hit;
+				}
 			}
 		}
 
@@ -1118,7 +1174,38 @@ bool Window::ShowOverlay(std::unique_ptr<Widget> overlayWidget, const OverlayOpt
 		SetFocusedWidget(focusables.front());
 	}
 
-	m_overlayEntries.push_back(entry);
+	if (options.animate){
+		float startSlideX = 0.0f;
+		float startSlideY = 0.0f;
+		ComputeOverlaySlideOffset(options, startSlideX, startSlideY);
+		entry.opacity = 0.0f;
+		entry.slideOffsetX = startSlideX;
+		entry.slideOffsetY = startSlideY;
+
+		m_overlayEntries.push_back(std::move(entry));
+		m_animationManager.Start(
+			m_overlayEntries.back().animToken,
+			0.0f,
+			1.0f,
+			std::chrono::milliseconds(kOverlayTransitionMs),
+			Easing::EaseOut,
+			[this, rawWidget, startSlideX, startSlideY](float p){
+				if (OverlayEntry* e = FindOverlayEntry(rawWidget)){
+					if (!e->closing){
+						e->opacity = p;
+						e->slideOffsetX = startSlideX * (1.0f - p);
+						e->slideOffsetY = startSlideY * (1.0f - p);
+					}
+				}
+			});
+	}
+	else{
+		entry.opacity = 1.0f;
+		entry.slideOffsetX = 0.0f;
+		entry.slideOffsetY = 0.0f;
+		m_overlayEntries.push_back(std::move(entry));
+	}
+
 	UpdateOverlayPositions();
 	Invalidate();
 	return true;
@@ -1138,7 +1225,7 @@ bool Window::HideOverlay(Widget* overlayWidget){
 
 	auto it = std::find_if(m_overlayEntries.begin(), m_overlayEntries.end(),
 	                       [target](const OverlayEntry& e){ return e.widget == target; });
-	if (it == m_overlayEntries.end()) {
+	if (it == m_overlayEntries.end() || it->closing) {
 		return false;
 	}
 
@@ -1147,7 +1234,7 @@ bool Window::HideOverlay(Widget* overlayWidget){
 	// 1. 先收集所有以 target 为 owner 的子孙浮层（防迭代器失效与递归死循环）
 	std::vector<Widget*> childrenToClose;
 	for (const auto& e : m_overlayEntries) {
-		if (e.ownerOverlay == target && e.widget != nullptr && !e.stale) {
+		if (e.ownerOverlay == target && e.widget != nullptr && !e.stale && !e.closing) {
 			childrenToClose.push_back(e.widget);
 		}
 	}
@@ -1160,55 +1247,165 @@ bool Window::HideOverlay(Widget* overlayWidget){
 	// 重新定位 target 项
 	it = std::find_if(m_overlayEntries.begin(), m_overlayEntries.end(),
 	                  [target](const OverlayEntry& e){ return e.widget == target; });
-	if (it == m_overlayEntries.end()) {
+	if (it == m_overlayEntries.end() || it->closing) {
 		m_isClosingOverlay = false;
 		return true;
 	}
 
-	OverlayEntry entry = *it;
+	// 2. 立即归还焦点（不阻塞用户继续操作底层控件）
+	Widget* prevFocus = it->previousFocus;
+	if (prevFocus != nullptr && IsWidgetInTree(prevFocus) && prevFocus->IsEnabled()){
+		SetFocusedWidget(prevFocus);
+	} else if (m_focusedWidget != nullptr && (!IsWidgetInTree(m_focusedWidget) || IsWithinSubtree(m_focusedWidget, target))){
+		SetFocusedWidget(nullptr);
+	}
+
+	// 3. 若需要播放关闭动画且非失效条目：标为 closing，保留在层中播完淡出后再卸载
+	if (it->options.animate && !it->stale && it->widget != nullptr){
+		it->closing = true;
+		const float startOpacity = it->opacity;
+		const float startSlideX  = it->slideOffsetX;
+		const float startSlideY  = it->slideOffsetY;
+		float endSlideX = 0.0f;
+		float endSlideY = 0.0f;
+		ComputeOverlaySlideOffset(it->options, endSlideX, endSlideY);
+
+		m_isClosingOverlay = false;
+
+		m_animationManager.Start(
+			it->animToken,
+			0.0f,
+			1.0f,
+			std::chrono::milliseconds(kOverlayTransitionMs),
+			Easing::EaseOut,
+			[this, target, startOpacity, startSlideX, startSlideY, endSlideX, endSlideY](float p){
+				if (OverlayEntry* e = FindOverlayEntry(target)){
+					e->opacity = startOpacity * (1.0f - p);
+					e->slideOffsetX = startSlideX + (endSlideX - startSlideX) * p;
+					e->slideOffsetY = startSlideY + (endSlideY - startSlideY) * p;
+				}
+			},
+			[this, target]{
+				FinalizeOverlayClose(target);
+			});
+
+		Invalidate();
+		return true;
+	}
+
+	// 4. 同步关闭路径（animate == false 或 stale 失效条目）
+	m_isClosingOverlay = false;
+	FinalizeOverlayClose(target);
+	return true;
+}
+
+void Window::FinalizeOverlayClose(Widget* target){
+	auto it = std::find_if(m_overlayEntries.begin(), m_overlayEntries.end(),
+	                       [target](const OverlayEntry& e){ return e.widget == target; });
+	if (it == m_overlayEntries.end()) {
+		return;
+	}
+
+	OverlayEntry entry = std::move(*it);
 	m_overlayEntries.erase(it);
 
-	// 2. 从对应的分层 Panel 中摘除，并移入延迟销毁队列（★ P0-3 彻底杜绝栈内立即析构 UAF）
 	Panel* targetLayer = nullptr;
 	switch (entry.options.layer) {
 		case OverlayLayer::Normal:  targetLayer = m_normalLayer; break;
 		case OverlayLayer::Modal:   targetLayer = m_modalLayer; break;
 		case OverlayLayer::Tooltip: targetLayer = m_tooltipLayer; break;
 	}
-	if (targetLayer != nullptr) {
+	if (targetLayer != nullptr && entry.widget != nullptr) {
 		auto removed = targetLayer->RemoveChild(entry.widget);
 		if (removed) {
 			m_pendingDestroyOverlays.push_back(std::move(removed));
 		}
 	}
 
-	// 3. 安全回焦
-	if (entry.previousFocus != nullptr && IsWidgetInTree(entry.previousFocus) && entry.previousFocus->IsEnabled()){
-		SetFocusedWidget(entry.previousFocus);
-	} else if (m_focusedWidget != nullptr && !IsWidgetInTree(m_focusedWidget)){
-		SetFocusedWidget(nullptr);
-	}
-
-	m_isClosingOverlay = false;
-
-	// 4. 触发关闭回调
 	if (entry.options.onClosed != nullptr){
 		entry.options.onClosed();
 	}
 
 	Invalidate();
-	return true;
+}
+
+Window::OverlayEntry* Window::FindOverlayEntry(const Widget* widget) noexcept {
+	for (auto& e : m_overlayEntries) {
+		if (e.widget == widget) return &e;
+	}
+	return nullptr;
+}
+
+const Window::OverlayEntry* Window::FindOverlayEntry(const Widget* widget) const noexcept {
+	for (const auto& e : m_overlayEntries) {
+		if (e.widget == widget) return &e;
+	}
+	return nullptr;
+}
+
+bool Window::IsOverlayClosing(const Widget* widget) const noexcept {
+	const OverlayEntry* e = FindOverlayEntry(widget);
+	return e != nullptr && e->closing;
+}
+
+void Window::PaintOverlayTree(PaintContext& ctx) {
+	if (m_overlayRoot == nullptr) return;
+
+	auto paintLayer = [this, &ctx](Panel* layer) {
+		if (layer == nullptr || !layer->IsVisible()) return;
+		const size_t count = layer->GetChildCount();
+		for (size_t i = 0; i < count; ++i) {
+			Widget* child = layer->GetChildAt(i);
+			if (child == nullptr || !child->IsVisible()) continue;
+
+			const OverlayEntry* entry = FindOverlayEntry(child);
+			if (entry == nullptr) {
+				child->Paint(ctx, 0, 0);
+				continue;
+			}
+			if (entry->opacity <= 0.001f) {
+				continue;
+			}
+
+			const int dx = static_cast<int>(std::lround(entry->slideOffsetX));
+			const int dy = static_cast<int>(std::lround(entry->slideOffsetY));
+			const size_t cmdStart = m_commands.size();
+			child->Paint(ctx, dx, dy);
+
+			if (entry->opacity < 0.999f) {
+				for (size_t k = cmdStart; k < m_commands.size(); ++k) {
+					MultiplyCommandAlpha(m_commands[k], entry->opacity);
+				}
+			}
+		}
+	};
+
+	paintLayer(m_normalLayer);
+	paintLayer(m_modalLayer);
+	paintLayer(m_tooltipLayer);
+
+	// 兼容直接挂载在 m_overlayRoot 上的低阶测试节点
+	const size_t rootChildren = m_overlayRoot->GetChildCount();
+	for (size_t i = 0; i < rootChildren; ++i) {
+		Widget* child = m_overlayRoot->GetChildAt(i);
+		if (child == m_normalLayer || child == m_modalLayer || child == m_tooltipLayer) {
+			continue;
+		}
+		if (child != nullptr && child->IsVisible()) {
+			child->Paint(ctx, 0, 0);
+		}
+	}
 }
 
 bool Window::HasActiveOverlay(std::optional<OverlayLayer> layer) const noexcept {
 	if (!layer.has_value()){
 		for (const auto& entry : m_overlayEntries) {
-			if (!entry.stale && entry.widget != nullptr) return true;
+			if (!entry.stale && !entry.closing && entry.widget != nullptr) return true;
 		}
 		return false;
 	}
 	for (const auto& entry : m_overlayEntries){
-		if (entry.options.layer == *layer && !entry.stale && entry.widget != nullptr) return true;
+		if (entry.options.layer == *layer && !entry.stale && !entry.closing && entry.widget != nullptr) return true;
 	}
 	return false;
 }
@@ -1233,7 +1430,7 @@ Window::OverlayEntry* Window::GetTopActiveOverlay() noexcept {
 	const OverlayLayer searchTiers[] = { OverlayLayer::Tooltip, OverlayLayer::Modal, OverlayLayer::Normal };
 	for (OverlayLayer tier : searchTiers) {
 		for (auto it = m_overlayEntries.rbegin(); it != m_overlayEntries.rend(); ++it) {
-			if (it->options.layer == tier && !it->stale && it->widget != nullptr) {
+			if (it->options.layer == tier && !it->stale && !it->closing && it->widget != nullptr) {
 				return &(*it);
 			}
 		}

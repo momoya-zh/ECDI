@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <utility>
 
 namespace ECDI{
@@ -223,6 +224,38 @@ void Button::OnMouseLeave(){
 	Invalidate();
 }
 
+void Button::OnFocusGained(){
+	AnimateFocusTo(ShowFocusRect() ? 1.0f : 0.0f);
+	Invalidate();
+}
+
+void Button::OnFocusLost(){
+	AnimateFocusTo(0.0f);
+	Invalidate();
+}
+
+void Button::AnimateFocusTo(float target){
+	Window* window = GetWindow();
+	if (std::fabs(target - m_displayedFocusAlpha) < 0.001f){
+		m_displayedFocusAlpha = target;
+		if (window != nullptr){
+			window->GetAnimationManager().Cancel(m_focusAnimToken);
+		}
+		return;
+	}
+	if (window == nullptr){
+		m_displayedFocusAlpha = target;
+		return;
+	}
+	window->GetAnimationManager().Start(
+		m_focusAnimToken,
+		m_displayedFocusAlpha,
+		target,
+		std::chrono::milliseconds(kFocusTransitionMs),
+		Easing::EaseOut,
+		[this](float a){ m_displayedFocusAlpha = a; });
+}
+
 void Button::AnimateBackgroundTo(const Color& target){
 
 	Window* window = GetWindow();
@@ -295,12 +328,14 @@ void Button::OnPaint(PaintContext& ctx,int x,int y){
 	// ② 焦点框描边（点线框——边缘标记，不覆盖背景；颜色来自 Style.border 单一真相）
 	// 圆角跟随控件 radius（9.5 R4：DrawFocusRect 支持 cornerRadius——圆角按钮焦点框贴圆角）
 	// 9.6 收尾方案 A：ShowFocusRect 视觉开关（默认 true——行为不变；焦点状态本身不受影响）
-	if (HasFocus() && ShowFocusRect()){
+	if (m_displayedFocusAlpha > 0.001f && ShowFocusRect()){
 
+		Color focusColor = m_style.border.value;
+		focusColor.a *= m_displayedFocusAlpha;
 		ctx.DrawFocusRect(
 			Rect{ static_cast<float>(x), static_cast<float>(y),
 			      static_cast<float>(GetWidth()), static_cast<float>(GetHeight()) },
-			radius, m_style.border.value);
+			radius, focusColor);
 
 	}
 

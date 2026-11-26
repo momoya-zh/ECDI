@@ -490,7 +490,25 @@ class Window : public PlatformWindowHost {
 			Widget* ownerOverlay = nullptr;                 ///< 逻辑父浮层
 			Widget* previousFocus = nullptr;                ///< 打开前持焦控件
 			bool stale = false;                             ///< ★ 所引控件已失效，待帧末更新时关闭
+			bool closing = false;                           ///< 正在播关闭动画（逻辑已关闭，不参与命中/焦点）
+			float opacity = 1.0f;                           ///< 当前渲染透明度 [0, 1]
+			float slideOffsetX = 0.0f;                      ///< 当前滑入/滑出偏移 X
+			float slideOffsetY = 0.0f;                      ///< 当前滑入/滑出偏移 Y
+			AnimationToken animToken;                       ///< 显隐过渡动画令牌
 		};
+
+		/// @brief 查找浮层记录项（按 widget 指针；找不到返回 nullptr）
+		OverlayEntry* FindOverlayEntry(const Widget* widget) noexcept;
+		const OverlayEntry* FindOverlayEntry(const Widget* widget) const noexcept;
+
+		/// @brief 判断浮层节点是否处于关闭动画中
+		bool IsOverlayClosing(const Widget* widget) const noexcept;
+
+		/// @brief 绘制浮层树（按条目应用透明度乘数与滑入/滑出位移）
+		void PaintOverlayTree(PaintContext& ctx);
+
+		/// @brief 完成浮层关闭：从层容器摘除、入延迟销毁队列并触发 onClosed
+		void FinalizeOverlayClose(Widget* target);
 
 		/// @brief 窗口级统一命中测试（同源服务于 FindTargetWidget / IsClientInteractiveAt / OnQueryCursor）
 		Widget* HitTestWindow(int x, int y) const noexcept;

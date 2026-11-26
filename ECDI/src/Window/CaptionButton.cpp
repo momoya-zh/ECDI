@@ -1,12 +1,16 @@
 ﻿#include "Window/CaptionButton.h"
 
+#include "ECDI/Animation/AnimationManager.h"
+#include "ECDI/Animation/Easing.h"
 #include "ECDI/Core/Color.h"
 #include "ECDI/Core/Point.h"
 #include "ECDI/Core/Rect.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonDownEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonUpEvent.h"
 #include "ECDI/Render/PaintContext.h"
+#include "ECDI/Window/Window.h"
 
+#include <chrono>
 #include <utility>
 
 namespace ECDI{
@@ -29,6 +33,74 @@ namespace{
 CaptionButton::CaptionButton(Glyph glyph, std::function<void()> onClick)
 	: m_glyph(glyph), m_onClick(std::move(onClick)){
 
+	m_displayedBg  = GetTargetBackgroundColor();
+	m_displayedPen = GetTargetPenColor();
+
+}
+
+Color CaptionButton::GetTargetBackgroundColor() const noexcept{
+
+	const bool isClose = (m_glyph == Glyph::Close);
+
+	if (m_pressed){
+		return isClose ? kClosePressed : kPressedBg;
+	}
+	if (m_hovered){
+		return isClose ? kCloseHover : kHoverBg;
+	}
+	return isClose
+		? Color{ kCloseHover.r, kCloseHover.g, kCloseHover.b, 0.0f }
+		: Color{ 1.0f, 1.0f, 1.0f, 0.0f };
+
+}
+
+Color CaptionButton::GetTargetPenColor() const noexcept{
+
+	const bool isClose = (m_glyph == Glyph::Close);
+	return (m_hovered && isClose) ? kGlyphOnRed : kGlyph;
+
+}
+
+void CaptionButton::AnimateStateTransition(){
+
+	const Color targetBg  = GetTargetBackgroundColor();
+	const Color targetPen = GetTargetPenColor();
+
+	Window* window = GetWindow();
+	if (window == nullptr){
+		m_displayedBg  = targetBg;
+		m_displayedPen = targetPen;
+		return;
+	}
+
+	AnimationManager& anim = window->GetAnimationManager();
+
+	if (targetBg == m_displayedBg){
+		anim.Cancel(m_bgAnimToken);
+	}
+	else{
+		anim.Start(
+			m_bgAnimToken,
+			m_displayedBg,
+			targetBg,
+			std::chrono::milliseconds(kTransitionMs),
+			Easing::EaseOut,
+			[this](const Color& c){ m_displayedBg = c; });
+	}
+
+	if (targetPen == m_displayedPen){
+		anim.Cancel(m_penAnimToken);
+	}
+	else{
+		anim.Start(
+			m_penAnimToken,
+			m_displayedPen,
+			targetPen,
+			std::chrono::milliseconds(kTransitionMs),
+			Easing::EaseOut,
+			[this](const Color& c){ m_displayedPen = c; });
+	}
+
 }
 
 void CaptionButton::RaiseClick(){
@@ -46,6 +118,7 @@ void CaptionButton::OnMouseButtonDown(const MouseButtonDownEvent&){
 	// 与 Button 一致：不区分按键（Phase 13 无右键语义需求——YAGNI）；隐式 Capture 保证 Up 必达
 	m_pressed = true;
 
+	AnimateStateTransition();
 	Invalidate();
 
 }
@@ -65,6 +138,7 @@ void CaptionButton::OnMouseButtonUp(const MouseButtonUpEvent& event){
 
 	m_pressed = false;
 
+	AnimateStateTransition();
 	Invalidate();
 
 	if (inside){
@@ -79,6 +153,7 @@ void CaptionButton::OnMouseEnter(){
 
 	m_hovered = true;
 
+	AnimateStateTransition();
 	Invalidate();
 
 }
@@ -87,6 +162,7 @@ void CaptionButton::OnMouseLeave(){
 
 	m_hovered = false;
 
+	AnimateStateTransition();
 	Invalidate();
 
 }
@@ -96,22 +172,15 @@ void CaptionButton::OnPaint(PaintContext& ctx, int x, int y){
 	const Rect self{ static_cast<float>(x), static_cast<float>(y),
 	                 static_cast<float>(GetWidth()), static_cast<float>(GetHeight()) };
 
-	const bool isClose = (m_glyph == Glyph::Close);
+	// ① 背景（仅在 alpha > 0 时绘制，由 m_displayedBg 平滑过渡）
+	if (m_displayedBg.a > 0.001f){
 
-	// ① 背景（仅悬停 / 按下——常态不画，露出标题栏底色）
-	if (m_pressed){
-
-		ctx.DrawRect(self, isClose ? kClosePressed : kPressedBg);
-
-	}
-	else if (m_hovered){
-
-		ctx.DrawRect(self, isClose ? kCloseHover : kHoverBg);
+		ctx.DrawRect(self, m_displayedBg);
 
 	}
 
 	// ② glyph：居中 10×10 图标框 [gx, gx2] × [gy, gy2]
-	const Color pen = (m_hovered && isClose) ? kGlyphOnRed : kGlyph;
+	const Color pen = m_displayedPen;
 
 	const int cx = x + GetWidth() / 2;
 

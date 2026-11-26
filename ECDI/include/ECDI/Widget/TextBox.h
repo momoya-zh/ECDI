@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECDI/Animation/AnimationToken.h"
 #include "ECDI/Theme/TextBoxStyle.h"
 #include "ECDI/Widget/TextWidget.h"
 #include "ECDI/Widget/CaretGeometry.h"
@@ -522,6 +523,19 @@ private:
 	size_t m_compositionLength = 0;   ///< 组合覆盖码点长度（= 上次 compositionText 的码点数）
 	size_t m_compositionCaret = 0;    ///< 组合内光标（相对组合串起点；8.5.1 固定组合末尾——C9）
 	bool m_isComposing = false;       ///< 是否在组合中
+
+	// ── 焦点边框过渡 ──
+
+	void AnimateFocusTo(float target);
+	void AnimateScrollYTo(float targetY);
+
+	static constexpr int kFocusTransitionMs = 150;      ///< 焦点边框淡入/淡出时长（EaseOut）
+	static constexpr int kSmoothScrollDurationMs = 180; ///< 多行滚轮平滑滚动时长（EaseOut）
+
+	AnimationToken m_focusAnimToken;
+	AnimationToken m_scrollAnimTokenY;
+	float m_displayedFocusAlpha = 0.0f;
+	float m_targetScrollOffsetY = 0.0f;
 
 };
 

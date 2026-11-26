@@ -1,10 +1,15 @@
 ﻿#include "ECDI/Widget/Radio.h"
 
+#include "ECDI/Animation/AnimationManager.h"
+#include "ECDI/Animation/Easing.h"
 #include "ECDI/Render/PaintContext.h"
 #include "ECDI/Theme/DefaultTheme.h"
 #include "ECDI/Widget/Widget.h"
+#include "ECDI/Window/Window.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 
 namespace ECDI{
 
@@ -59,6 +64,12 @@ void Radio::ApplyTheme(const Theme& theme){
 	m_style.dot.Apply(defaults.dot.value);
 	m_style.focusBorder.Apply(defaults.focusBorder.value);
 	m_style.circleSize.Apply(defaults.circleSize.value);
+
+	if (Window* window = GetWindow()){
+		window->GetAnimationManager().Cancel(m_borderAnimToken);
+	}
+	m_displayedBorder = GetTargetBorderColor();
+
 	Invalidate();
 
 }
@@ -71,6 +82,12 @@ void Radio::SetStyle(RadioStyleOverride override){
 	if (override.dot)          m_style.dot.Set(*override.dot);
 	if (override.focusBorder)  m_style.focusBorder.Set(*override.focusBorder);
 	if (override.circleSize)   m_style.circleSize.Set(*override.circleSize);
+
+	if (Window* window = GetWindow()){
+		window->GetAnimationManager().Cancel(m_borderAnimToken);
+	}
+	m_displayedBorder = GetTargetBorderColor();
+
 	Invalidate();
 
 }
@@ -86,6 +103,67 @@ Point Radio::CalculateTextPosition(int x, int y, float textWidth, float lineHeig
 
 }
 
+void Radio::OnFocusGained(){
+	AnimateBorderTo(GetTargetBorderColor());
+	Invalidate();
+}
+
+void Radio::OnFocusLost(){
+	AnimateBorderTo(GetTargetBorderColor());
+	Invalidate();
+}
+
+void Radio::OnCheckedChanged(bool checked){
+	AnimateDotTo(checked ? 1.0f : 0.0f);
+}
+
+Color Radio::GetTargetBorderColor() const noexcept{
+	return (HasFocus() && ShowFocusRect()) ? m_style.focusBorder.value : m_style.border.value;
+}
+
+void Radio::AnimateBorderTo(const Color& target){
+	Window* window = GetWindow();
+	if (target == m_displayedBorder){
+		if (window != nullptr){
+			window->GetAnimationManager().Cancel(m_borderAnimToken);
+		}
+		return;
+	}
+	if (window == nullptr){
+		m_displayedBorder = target;
+		return;
+	}
+	window->GetAnimationManager().Start(
+		m_borderAnimToken,
+		m_displayedBorder,
+		target,
+		std::chrono::milliseconds(kTransitionMs),
+		Easing::EaseOut,
+		[this](const Color& c){ m_displayedBorder = c; });
+}
+
+void Radio::AnimateDotTo(float target){
+	Window* window = GetWindow();
+	if (std::fabs(target - m_displayedDotProgress) < 0.001f){
+		m_displayedDotProgress = target;
+		if (window != nullptr){
+			window->GetAnimationManager().Cancel(m_dotAnimToken);
+		}
+		return;
+	}
+	if (window == nullptr){
+		m_displayedDotProgress = target;
+		return;
+	}
+	window->GetAnimationManager().Start(
+		m_dotAnimToken,
+		m_displayedDotProgress,
+		target,
+		std::chrono::milliseconds(kTransitionMs),
+		Easing::EaseOut,
+		[this](float p){ m_displayedDotProgress = p; });
+}
+
 // ── 绘制（外圆 + 圆点——Phase 8 DrawRoundedRect 能力）──
 
 void Radio::OnPaint(PaintContext& ctx, int x, int y){
@@ -97,19 +175,20 @@ void Radio::OnPaint(PaintContext& ctx, int x, int y){
 		return;
 	const float radius = size / 2.0f;
 	const float bw = (std::max)(0.0f, m_style.borderWidth.value);
-	// 焦点态边框色（focusBorder）vs 普通（border）；9.6 收尾方案 A：ShowFocusRect 开关（默认 true）
-	const Color border = (HasFocus() && ShowFocusRect()) ? m_style.focusBorder.value : m_style.border.value;
+	const Color border = m_displayedBorder;
 
 	ctx.DrawRoundedRect(Rect{ (float)x, (float)y, size, size }, radius, border);
 	ctx.DrawRoundedRect(Rect{ (float)x + bw, (float)y + bw, size - 2.0f*bw, size - 2.0f*bw },
 		(std::max)(0.0f, radius - bw), m_style.background.value);   // 几何防御（同 Button v1.4）
 
-	// 选中：内圆点（circleSize 的 40% 比例——视觉比例决策，非独立参数 YAGNI）
-	if (IsChecked()){
-		const float dot = size * 0.4f;
+	// 选中：内圆点（circleSize 的 40% 比例——缩放 + 透明度随 m_displayedDotProgress 过渡）
+	if (m_displayedDotProgress > 0.001f){
+		const float dot = size * 0.4f * m_displayedDotProgress;
 		const float dotOffset = (size - dot) / 2.0f;
+		Color dotColor = m_style.dot.value;
+		dotColor.a *= m_displayedDotProgress;
 		ctx.DrawRoundedRect(Rect{ (float)x + dotOffset, (float)y + dotOffset, dot, dot },
-			dot / 2.0f, m_style.dot.value);
+			dot / 2.0f, dotColor);
 	}
 
 	// 文本：圆右侧偏移（circleSize + 4px 间距），垂直居中

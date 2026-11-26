@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "ECDI/Animation/AnimationToken.h"
+#include "ECDI/Core/Color.h"
 #include "ECDI/Theme/ScrollBarStyle.h"
 #include "ECDI/Widget/Widget.h"
 
@@ -81,6 +83,7 @@ protected:
 	void OnMouseButtonDown(const MouseButtonDownEvent& event) override;
 	void OnMouseButtonUp(const MouseButtonUpEvent& event) override;
 	void OnMouseMove(const MouseMoveEvent& event) override;
+	void OnMouseLeave() override;
 
 	ScrollBarStyle m_style;   ///< 样式（protected——测试派生类可访问，同 ProgressBar 先例）
 
@@ -112,7 +115,14 @@ private:
 	/// @brief 通知容器偏移变化（回调可空——条可独立使用，D9）
 	void NotifyOffset();
 
+	/// @brief 计算当前交互状态对应的目标滑块色（拖拽 > hover > 常态）
+	[[nodiscard]] Color GetTargetThumbColor() const noexcept;
+
+	/// @brief 滑块颜色/透明度平滑过渡（无窗口时瞬时到位）
+	void AnimateThumbTo(const Color& target);
+
 	static constexpr int kMinThumbLength = 24;   ///< 最小可抓取滑块长度
+	static constexpr int kThumbTransitionMs = 150;   ///< 滑块颜色/透明度过渡时长（EaseOut）
 
 	Orientation m_orientation;      ///< 朝向（构造确定）
 
@@ -122,6 +132,9 @@ private:
 	int m_dragGrabOffset = 0;       ///< 拖拽时鼠标落在滑块内的相对位置（防跳动）
 	bool m_dragging      = false;   ///< 拖拽中（Capture 由 Application 隐式接管）
 	bool m_hovered       = false;   ///< 滑块 hover 态（视觉）
+
+	AnimationToken m_thumbAnimToken;   ///< 滑块颜色/透明度动画令牌
+	Color m_displayedThumbColor{};     ///< 当前呈现滑块色（动画驱动，与目标色分离）
 
 	std::function<void(int)> m_onOffsetChanged;   ///< 变化通知（可空）
 

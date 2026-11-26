@@ -3745,6 +3745,7 @@ void Test92TextBoxOverhangInsetScrollAndPreferred() {
 
 	box->SetSize(160, 50); // viewportH = 50 - 8 = 42; totalContent = 40 + 4 = 44 => maxScroll = 2
 	box->OnMouseWheel(MouseWheelEvent(nullptr, 0, 0, -1200));
+	window.GetAnimationManager().Tick(std::chrono::milliseconds(200));
 	{
 		CommandBuffer cmds;
 		PaintContext ctx(cmds, window.GetTextMeasurer());
@@ -3985,6 +3986,82 @@ void Test48TextBoxWrapTrailingSpaceSelection() {
 	window.Release();
 }
 
+void TestTextBoxFocusBorderTransition()
+{
+	Application app;
+	Window& window = app.Create("ECDI_TextBoxFocusAnim_Test", 400, 300, CreateDefaultRenderServices());
+
+	auto tbPtr = std::make_unique<TextBox>("hello");
+	TextBox* tb = tbPtr.get();
+	tb->SetSize(200, 32);
+	window.GetRootWidget().AddChild(std::move(tbPtr));
+
+	auto findFocusRectAlpha = [tb]() -> std::optional<float> {
+		RecordingBackend measurer;
+		CommandBuffer commands;
+		PaintContext ctx(commands, measurer);
+		tb->Paint(ctx, 0, 0);
+		for (const auto& cmd : commands) {
+			if (const auto* fr = std::get_if<DrawFocusRectCommand>(&cmd)) {
+				return fr->color.a;
+			}
+		}
+		return std::nullopt;
+	};
+
+	EXPECT_FALSE(findFocusRectAlpha().has_value());
+
+	AnimationManager& anim = window.GetAnimationManager();
+	window.SetFocusedWidget(tb);
+	EXPECT_TRUE(anim.HasActive());
+
+	anim.Tick(std::chrono::milliseconds(75));
+	const auto midAlpha = findFocusRectAlpha();
+	EXPECT_TRUE(midAlpha.has_value());
+	EXPECT_TRUE(*midAlpha > 0.0f && *midAlpha < 1.0f);
+
+	anim.Tick(std::chrono::milliseconds(150));
+	EXPECT_FALSE(anim.HasActive());
+	const auto fullAlpha = findFocusRectAlpha();
+	EXPECT_TRUE(fullAlpha.has_value());
+	EXPECT_NEAR(*fullAlpha, 1.0f, 0.01f);
+
+	window.SetFocusedWidget(nullptr);
+	EXPECT_TRUE(anim.HasActive());
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_FALSE(anim.HasActive());
+	EXPECT_FALSE(findFocusRectAlpha().has_value());
+
+	window.Release();
+}
+
+void TestTextBoxSmoothWheelScroll()
+{
+	Application app;
+	Window& window = app.Create("ECDI_TextBoxSmoothWheel_Test", 400, 300, CreateDefaultRenderServices());
+
+	auto tbPtr = std::make_unique<TestableTextBox>("1\n2\n3\n4\n5\n6\n7\n8\n9\n10");
+	TestableTextBox* tb = tbPtr.get();
+	tb->SetSingleLine(false);
+	tb->SetSize(200, 60);
+	window.GetRootWidget().AddChild(std::move(tbPtr));
+
+	AnimationManager& anim = window.GetAnimationManager();
+	tb->OnMouseWheel(MouseWheelEvent(nullptr, 0, 0, -120));
+	EXPECT_TRUE(anim.HasActive());
+	EXPECT_NEAR(tb->GetScrollOffsetY(), 0.0f, 0.01f);
+
+	anim.Tick(std::chrono::milliseconds(90));
+	const float midOffset = tb->GetScrollOffsetY();
+	EXPECT_TRUE(midOffset > 0.0f && midOffset < 16.0f);
+
+	anim.Tick(std::chrono::milliseconds(150));
+	EXPECT_FALSE(anim.HasActive());
+	EXPECT_NEAR(tb->GetScrollOffsetY(), 16.0f, 0.01f);
+
+	window.Release();
+}
+
 void ECDI::Test::RegisterTextBoxTests()
 {
     GetTestRegistry().Add("TextBox.CaretColorStyle", &Test30CaretColorStyle);   // T30-1（Phase 30 批一）
@@ -4074,4 +4151,6 @@ void ECDI::Test::RegisterTextBoxTests()
     GetTestRegistry().Add("TextBox.SpanBackgroundOrder", &Test48TextBoxSpanBackgroundOrder);                   // T48-4
     GetTestRegistry().Add("TextBox.MixedSelectionRunAdvance", &Test48TextBoxMixedSelectionRunAdvance);         // T48-5
     GetTestRegistry().Add("TextBox.WrapTrailingSpaceSelection", &Test48TextBoxWrapTrailingSpaceSelection);     // T48-7
+    GetTestRegistry().Add("TextBox.FocusBorderTransition", &TestTextBoxFocusBorderTransition);
+    GetTestRegistry().Add("TextBox.SmoothWheelScroll", &TestTextBoxSmoothWheelScroll);
 }

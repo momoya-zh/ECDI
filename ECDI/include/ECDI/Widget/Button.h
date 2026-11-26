@@ -79,6 +79,9 @@ protected:
 	/// @brief 鼠标离开（P1 hover：清 m_hovered + 目标色还原）
 	void OnMouseLeave() override;
 
+	void OnFocusGained() override;
+	void OnFocusLost() override;
+
 	/// @brief 点击虚方法（子类可 override 扩展行为；空实现）
 	/// @details 调用链：OnMouseButtonUp → RaiseClick → OnClick() + m_onClick()
 	virtual void OnClick();
@@ -114,14 +117,18 @@ private:
 	/// @note hover/focus 暂无专属背景色字段（ButtonStyle v0.1）——有颜色字段后
 	/// 在 OnMouseEnter/OnFocusGained 处调本方法即可（机制已就绪，YAGNI 不预建）。
 	void AnimateBackgroundTo(const Color& target);
+	void AnimateFocusTo(float target);
 
-	static constexpr int kBackgroundTransitionMs = 120;	///< 状态色过渡时长（9.6 S1，EaseOut 减速收尾）
+	static constexpr int kBackgroundTransitionMs = 160;	///< 状态色过渡时长（9.6 S1，EaseOut 减速收尾）
+	static constexpr int kFocusTransitionMs = 150;		///< 焦点边框淡入/淡出时长（EaseOut）
 
 	bool m_pressed = false;
 
 	bool m_hovered = false;   ///< hover 状态（P1：OnMouseEnter/Leave 设置；GetTargetBackground 三态消费）
 
 	AnimationToken m_backgroundAnimToken;	///< 背景色动画令牌（每动画属性一个；析构自动标脏——弱引用保护）
+	AnimationToken m_focusAnimToken;		///< 焦点边框透明度动画令牌
+	float m_displayedFocusAlpha = 0.0f;
 
 	ClickCallback m_onClick;   ///< 点击回调（7.5 新增：业务便利层）
 

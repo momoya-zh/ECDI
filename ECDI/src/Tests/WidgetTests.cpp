@@ -417,6 +417,55 @@ void TestButtonHoverPressedPriority()
 	EXPECT_EQ(btn.Displayed(), normal);
 }
 
+void TestButtonFocusBorderTransition()
+{
+	Application app;
+	Window& window = app.Create("ECDI_ButtonFocusAnim_Test", 400, 300, CreateDefaultRenderServices());
+
+	auto btnPtr = std::make_unique<Button>("Focus");
+	Button* btn = btnPtr.get();
+	btn->SetSize(100, 32);
+	window.GetRootWidget().AddChild(std::move(btnPtr));
+
+	auto findFocusAlpha = [btn]() -> std::optional<float> {
+		RecordingBackend measurer;
+		CommandBuffer commands;
+		PaintContext ctx(commands, measurer);
+		btn->Paint(ctx, 0, 0);
+		for (const auto& cmd : commands) {
+			if (const auto* fr = std::get_if<DrawFocusRectCommand>(&cmd)) {
+				return fr->color.a;
+			}
+		}
+		return std::nullopt;
+	};
+
+	EXPECT_FALSE(findFocusAlpha().has_value());
+
+	AnimationManager& anim = window.GetAnimationManager();
+	window.SetFocusedWidget(btn);
+	EXPECT_TRUE(anim.HasActive());
+
+	anim.Tick(std::chrono::milliseconds(75));
+	const auto midAlpha = findFocusAlpha();
+	EXPECT_TRUE(midAlpha.has_value());
+	EXPECT_TRUE(*midAlpha > 0.0f && *midAlpha < 1.0f);
+
+	anim.Tick(std::chrono::milliseconds(150));
+	EXPECT_FALSE(anim.HasActive());
+	const auto fullAlpha = findFocusAlpha();
+	EXPECT_TRUE(fullAlpha.has_value());
+	EXPECT_NEAR(*fullAlpha, 1.0f, 0.01f);
+
+	window.SetFocusedWidget(nullptr);
+	EXPECT_TRUE(anim.HasActive());
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_FALSE(anim.HasActive());
+	EXPECT_FALSE(findFocusAlpha().has_value());
+
+	window.Release();
+}
+
 void TestPanelShapeRounded()
 {
 	// cornerRadius>0 → 背景命令 DrawRoundedRect（命令流 = PushClip → 圆角背景 → PopClip）
@@ -3514,6 +3563,7 @@ void ECDI::Test::RegisterWidgetTests()
     GetTestRegistry().Add("Widget.ButtonFastHoverLeaveCancelsAnimation", &TestButtonFastHoverLeaveCancelsAnimation);
     GetTestRegistry().Add("Widget.ButtonHover", &TestButtonHover);                    // P1
     GetTestRegistry().Add("Widget.ButtonHoverPressedPriority", &TestButtonHoverPressedPriority);  // P1
+    GetTestRegistry().Add("Widget.ButtonFocusBorderTransition", &TestButtonFocusBorderTransition);
     GetTestRegistry().Add("Widget.PanelShapeRounded", &TestPanelShapeRounded);        // P1
     GetTestRegistry().Add("Widget.PanelShapeBorderRing", &TestPanelShapeBorderRing);  // P1
     GetTestRegistry().Add("PreferredSize.Default", &TestPreferredSizeDefault);         // 9.8

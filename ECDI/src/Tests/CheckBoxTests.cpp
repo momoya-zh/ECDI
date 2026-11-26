@@ -1,8 +1,12 @@
 ﻿#include "RunAllTests.h"
 #include "TestFramework.h"
+#include "ECDI/Animation/AnimationManager.h"
+#include "ECDI/Application/Application.h"
+#include "ECDI/Render/BackendFactory.h"
 #include "ECDI/Widget/CheckBox.h"
 #include "ECDI/Widget/Radio.h"
 #include "ECDI/Widget/Widget.h"
+#include "ECDI/Window/Window.h"
 #include "ECDI/Theme/DefaultTheme.h"
 #include "ECDI/Render/PaintContext.h"
 #include "Render/RecordingBackend.h"
@@ -12,6 +16,7 @@
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonDownEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonEvent.h"
 
+#include <chrono>
 #include <memory>
 #include <utility>
 #include <variant>
@@ -267,6 +272,130 @@ void TestRadioPaintChecked()
     EXPECT_NEAR(dot.cornerRadius, 3.2f, 0.01f);
 }
 
+void TestCheckBoxStateAndFocusTransition()
+{
+    Application app;
+    Window& window = app.Create("ECDI_CheckBoxAnim_Test", 400, 300, CreateDefaultRenderServices());
+
+    auto cbPtr = std::make_unique<TestableCheckBox>("CB");
+    TestableCheckBox* cb = cbPtr.get();
+    cb->SetSize(100, 24);
+
+    const Color borderNormal = Color::FromRGBA8(100, 100, 100, 255);
+    const Color borderFocus  = Color::FromRGBA8(50, 140, 240, 255);
+    const Color bgNormal     = Color::FromRGBA8(255, 255, 255, 255);
+    const Color bgChecked    = Color::FromRGBA8(40, 120, 220, 255);
+    cb->SetStyle(CheckBoxStyleOverride{
+        .border            = borderNormal,
+        .cornerRadius      = 3.0f,
+        .background        = bgNormal,
+        .checkedBackground = bgChecked,
+        .focusBorder       = borderFocus,
+    });
+    window.GetRootWidget().AddChild(std::move(cbPtr));
+
+    auto paintCmds = [cb]() {
+        RecordingBackend measurer;
+        CommandBuffer commands;
+        PaintContext ctx(commands, measurer);
+        cb->Paint(ctx, 0, 0);
+        return commands;
+    };
+
+    AnimationManager& anim = window.GetAnimationManager();
+
+    // 1) 聚焦 + 选中：启动边框色、背景色、对勾透明度动画
+    window.SetFocusedWidget(cb);
+    cb->SetChecked(true);
+    EXPECT_TRUE(anim.HasActive());
+
+    anim.Tick(std::chrono::milliseconds(75));
+    {
+        const CommandBuffer cmds = paintCmds();
+        const auto& borderCmd = std::get<DrawRoundedRectCommand>(cmds[1]);
+        const auto& bgCmd     = std::get<DrawRoundedRectCommand>(cmds[2]);
+        const auto& lineCmd   = std::get<DrawLineCommand>(cmds[3]);
+        EXPECT_TRUE(borderCmd.color.r < borderNormal.r && borderCmd.color.r > borderFocus.r);
+        EXPECT_TRUE(bgCmd.color.r < bgNormal.r && bgCmd.color.r > bgChecked.r);
+        EXPECT_TRUE(lineCmd.color.a > 0.0f && lineCmd.color.a < 1.0f);
+    }
+
+    anim.Tick(std::chrono::milliseconds(150));
+    EXPECT_FALSE(anim.HasActive());
+    {
+        const CommandBuffer cmds = paintCmds();
+        const auto& borderCmd = std::get<DrawRoundedRectCommand>(cmds[1]);
+        const auto& bgCmd     = std::get<DrawRoundedRectCommand>(cmds[2]);
+        const auto& lineCmd   = std::get<DrawLineCommand>(cmds[3]);
+        EXPECT_NEAR(borderCmd.color.r, borderFocus.r, 0.01f);
+        EXPECT_NEAR(bgCmd.color.r, bgChecked.r, 0.01f);
+        EXPECT_NEAR(lineCmd.color.a, 1.0f, 0.01f);
+    }
+
+    // 2) 失焦 + 取消选中：平滑还原
+    window.SetFocusedWidget(nullptr);
+    cb->SetChecked(false);
+    EXPECT_TRUE(anim.HasActive());
+    anim.Tick(std::chrono::milliseconds(200));
+    EXPECT_FALSE(anim.HasActive());
+
+    window.Release();
+}
+
+void TestRadioStateAndFocusTransition()
+{
+    Application app;
+    Window& window = app.Create("ECDI_RadioAnim_Test", 400, 300, CreateDefaultRenderServices());
+
+    auto rPtr = std::make_unique<TestableRadio>("R");
+    TestableRadio* r = rPtr.get();
+    r->SetSize(100, 24);
+
+    const Color borderNormal = Color::FromRGBA8(100, 100, 100, 255);
+    const Color borderFocus  = Color::FromRGBA8(50, 140, 240, 255);
+    r->SetStyle(RadioStyleOverride{
+        .border      = borderNormal,
+        .focusBorder = borderFocus,
+    });
+    window.GetRootWidget().AddChild(std::move(rPtr));
+
+    auto paintCmds = [r]() {
+        RecordingBackend measurer;
+        CommandBuffer commands;
+        PaintContext ctx(commands, measurer);
+        r->Paint(ctx, 0, 0);
+        return commands;
+    };
+
+    AnimationManager& anim = window.GetAnimationManager();
+    window.SetFocusedWidget(r);
+    r->SetChecked(true);
+    EXPECT_TRUE(anim.HasActive());
+
+    anim.Tick(std::chrono::milliseconds(75));
+    {
+        const CommandBuffer cmds = paintCmds();
+        const auto& borderCmd = std::get<DrawRoundedRectCommand>(cmds[1]);
+        const auto& dotCmd    = std::get<DrawRoundedRectCommand>(cmds[3]);
+        EXPECT_TRUE(borderCmd.color.r < borderNormal.r && borderCmd.color.r > borderFocus.r);
+        EXPECT_TRUE(dotCmd.rect.width > 0.0f && dotCmd.rect.width < 6.4f);
+        EXPECT_TRUE(dotCmd.color.a > 0.0f && dotCmd.color.a < 1.0f);
+    }
+
+    anim.Tick(std::chrono::milliseconds(150));
+    EXPECT_FALSE(anim.HasActive());
+    {
+        const CommandBuffer cmds = paintCmds();
+        const auto& borderCmd = std::get<DrawRoundedRectCommand>(cmds[1]);
+        const auto& dotCmd    = std::get<DrawRoundedRectCommand>(cmds[3]);
+        EXPECT_NEAR(borderCmd.color.r, borderFocus.r, 0.01f);
+        EXPECT_NEAR(dotCmd.rect.width, 6.4f, 0.01f);
+        EXPECT_NEAR(dotCmd.color.a, 1.0f, 0.01f);
+    }
+
+    window.Release();
+}
+
 } // anonymous namespace
 
 void ECDI::Test::RegisterCheckBoxTests()
@@ -282,4 +411,6 @@ void ECDI::Test::RegisterCheckBoxTests()
     GetTestRegistry().Add("CheckBox.PaintChecked",    &TestCheckBoxPaintChecked);
     GetTestRegistry().Add("Radio.PaintUnchecked",     &TestRadioPaintUnchecked);
     GetTestRegistry().Add("Radio.PaintChecked",       &TestRadioPaintChecked);
+    GetTestRegistry().Add("CheckBox.StateAndFocusTransition", &TestCheckBoxStateAndFocusTransition);
+    GetTestRegistry().Add("Radio.StateAndFocusTransition",    &TestRadioStateAndFocusTransition);
 }

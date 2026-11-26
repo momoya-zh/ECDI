@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "ECDI/Animation/AnimationToken.h"
 #include "ECDI/Core/Size.h"
 #include "ECDI/Widget/Widget.h"
 
@@ -180,16 +181,26 @@ private:
 	/// @brief 横条厚度（同上，读**横条自己**的样式）
 	[[nodiscard]] int HorizontalBarThickness() const noexcept;
 
+	/// @brief 滚轮平滑滚动到目标偏移（无窗口时降级为瞬时到位）
+	void AnimateOffsetTo(int targetX, int targetY);
+
+	static constexpr int kSmoothScrollDurationMs = 180;   ///< 滚轮平滑滚动时长（EaseOut）
+
 	ScrollContent* m_content = nullptr;   ///< 内容坐标空间的根（非拥有——子节点）
 	ScrollBar* m_vBar = nullptr;          ///< 垂直条（非拥有——子节点；父先于子析构）
 	ScrollBar* m_hBar = nullptr;          ///< 水平条（非拥有）
 
-	int m_offsetX = 0;                    ///< 内容偏移 X（**权威状态**——D11）
-	int m_offsetY = 0;                    ///< 内容偏移 Y
+	int m_offsetX = 0;                    ///< 内容当前呈现偏移 X（**权威状态**——D11）
+	int m_offsetY = 0;                    ///< 内容当前呈现偏移 Y
+	int m_targetOffsetX = 0;              ///< 平滑滚动目标偏移 X
+	int m_targetOffsetY = 0;              ///< 平滑滚动目标偏移 Y
 	int m_contentW = 0;                   ///< 内容范围宽（D6）
 	int m_contentH = 0;                   ///< 内容范围高
 	int m_step = kDefaultScrollStep;      ///< 滚轮步长（构造注入框架默认值——D5）
 	bool m_barsVisible = true;            ///< 滚动条开关
+
+	AnimationToken m_scrollAnimTokenX;    ///< X 轴平滑滚动动画令牌
+	AnimationToken m_scrollAnimTokenY;    ///< Y 轴平滑滚动动画令牌
 
 };
 

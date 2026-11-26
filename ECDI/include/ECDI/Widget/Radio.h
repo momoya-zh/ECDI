@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "ECDI/Animation/AnimationToken.h"
+#include "ECDI/Core/Color.h"
 #include "ECDI/Theme/RadioStyle.h"
 #include "ECDI/Widget/StateWidget.h"
 
@@ -38,12 +40,28 @@ protected:
 
 	void OnClickToggle() override;   // SetChecked(true)（非反转——契约 5）
 
+	void OnFocusGained() override;
+	void OnFocusLost() override;
+	void OnCheckedChanged(bool checked) override;
+
 	void OnPaint(PaintContext& ctx, int x, int y) override;
 
 private:
 
 	/// @brief 取消同父兄弟 Radio（互斥实现——遍历 GetParent() 直接子节点中 Radio ≠ this）
 	void UncheckSiblings();
+
+	[[nodiscard]] Color GetTargetBorderColor() const noexcept;
+	void AnimateBorderTo(const Color& target);
+	void AnimateDotTo(float target);
+
+	static constexpr int kTransitionMs = 150;   ///< 焦点边框与内圆点过渡时长（EaseOut）
+
+	AnimationToken m_borderAnimToken;
+	AnimationToken m_dotAnimToken;
+
+	Color m_displayedBorder{};
+	float m_displayedDotProgress = 0.0f;
 
 };
 

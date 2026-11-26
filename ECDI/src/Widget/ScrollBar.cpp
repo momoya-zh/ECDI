@@ -1,11 +1,15 @@
 ﻿#include "ECDI/Widget/ScrollBar.h"
 
+#include "ECDI/Animation/AnimationManager.h"
+#include "ECDI/Animation/Easing.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonDownEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonUpEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseMoveEvent.h"
 #include "ECDI/Theme/DefaultTheme.h"
+#include "ECDI/Window/Window.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace ECDI{
 
@@ -76,6 +80,11 @@ void ScrollBar::ApplyTheme(const Theme& theme){
 	m_style.cornerRadius.Apply(defaults.cornerRadius.value);
 	m_style.thickness.Apply(defaults.thickness.value);
 
+	if (Window* window = GetWindow()){
+		window->GetAnimationManager().Cancel(m_thumbAnimToken);
+	}
+	m_displayedThumbColor = GetTargetThumbColor();
+
 	Invalidate();
 
 }
@@ -88,6 +97,11 @@ void ScrollBar::SetStyle(ScrollBarStyleOverride override){
 	if (override.thumbPressedColor) m_style.thumbPressedColor.Set(*override.thumbPressedColor);
 	if (override.cornerRadius)      m_style.cornerRadius.Set(*override.cornerRadius);
 	if (override.thickness)         m_style.thickness.Set(*override.thickness);
+
+	if (Window* window = GetWindow()){
+		window->GetAnimationManager().Cancel(m_thumbAnimToken);
+	}
+	m_displayedThumbColor = GetTargetThumbColor();
 
 	Invalidate();
 
@@ -220,19 +234,49 @@ void ScrollBar::OnPaint(PaintContext& ctx, int x, int y){
 	                   static_cast<float>(GetHeight()) },
 	             m_style.trackColor.value);
 
-	// 滑块：相对矩形 + 最终坐标（三态色：拖拽 > hover > 常态）
+	// 滑块：相对矩形 + 最终坐标（三态色由动画呈现值 m_displayedThumbColor 驱动）
 	const Rect t = ThumbRectLocal();
-
-	const Color thumb = m_dragging ? m_style.thumbPressedColor.value
-	                  : m_hovered  ? m_style.thumbHoverColor.value
-	                               : m_style.thumbColor.value;
 
 	ctx.DrawRoundedRect(Rect{ static_cast<float>(x) + t.x,
 	                          static_cast<float>(y) + t.y,
 	                          t.width,
 	                          t.height },
 	                    m_style.cornerRadius.value,
-	                    thumb);
+	                    m_displayedThumbColor);
+
+}
+
+Color ScrollBar::GetTargetThumbColor() const noexcept{
+
+	return m_dragging ? m_style.thumbPressedColor.value
+	     : m_hovered  ? m_style.thumbHoverColor.value
+	                  : m_style.thumbColor.value;
+
+}
+
+void ScrollBar::AnimateThumbTo(const Color& target){
+
+	Window* window = GetWindow();
+
+	if (target == m_displayedThumbColor){
+		if (window != nullptr){
+			window->GetAnimationManager().Cancel(m_thumbAnimToken);
+		}
+		return;
+	}
+
+	if (window == nullptr){
+		m_displayedThumbColor = target;
+		return;
+	}
+
+	window->GetAnimationManager().Start(
+		m_thumbAnimToken,
+		m_displayedThumbColor,
+		target,
+		std::chrono::milliseconds(kThumbTransitionMs),
+		Easing::EaseOut,
+		[this](const Color& c){ m_displayedThumbColor = c; });
 
 }
 
@@ -270,6 +314,7 @@ void ScrollBar::OnMouseButtonDown(const MouseButtonDownEvent& event){
 
 	}
 
+	AnimateThumbTo(GetTargetThumbColor());
 	Invalidate();
 
 }
@@ -280,6 +325,7 @@ void ScrollBar::OnMouseButtonUp(const MouseButtonUpEvent&){
 	if (m_dragging){
 
 		m_dragging = false;
+		AnimateThumbTo(GetTargetThumbColor());
 		Invalidate();
 
 	}
@@ -300,6 +346,7 @@ void ScrollBar::OnMouseMove(const MouseMoveEvent& event){
 		if (over != m_hovered){
 
 			m_hovered = over;
+			AnimateThumbTo(GetTargetThumbColor());
 			Invalidate();
 
 		}
@@ -316,6 +363,20 @@ void ScrollBar::OnMouseMove(const MouseMoveEvent& event){
 		m_offset = newOffset;
 		NotifyOffset();   // 用户操作 ⇒ 通知容器
 		Invalidate();
+
+	}
+
+}
+
+void ScrollBar::OnMouseLeave(){
+
+	if (m_hovered){
+
+		m_hovered = false;
+		if (!m_dragging){
+			AnimateThumbTo(GetTargetThumbColor());
+			Invalidate();
+		}
 
 	}
 

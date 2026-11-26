@@ -38,6 +38,7 @@ struct OverlayOptions {
     const Widget* ownerOverlay = nullptr;     ///< 逻辑父浮层（嵌套浮层级联关闭约束）
     AnchorPlacement placement = AnchorPlacement::Below;
     std::function<void()> onClosed = nullptr; ///< 浮层完全关闭脱树后的回调
+    bool animate = true;                      ///< 是否启用显隐过渡动画（淡入/淡出 + 轻量位移）
 };
 
 } // namespace ECDI

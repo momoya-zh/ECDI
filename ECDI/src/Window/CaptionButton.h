@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include "ECDI/Animation/AnimationToken.h"
+#include "ECDI/Core/Color.h"
 #include "ECDI/Widget/Widget.h"
 
 #include <functional>
@@ -46,6 +48,12 @@ private:
 	/// @brief 触发点击回调（非虚——内部类不对外承诺扩展点）
 	void RaiseClick();
 
+	[[nodiscard]] Color GetTargetBackgroundColor() const noexcept;
+	[[nodiscard]] Color GetTargetPenColor() const noexcept;
+	void AnimateStateTransition();
+
+	static constexpr int kTransitionMs = 150;   ///< hover/pressed 背景色与图标色过渡时长（EaseOut）
+
 	Glyph m_glyph;
 
 	std::function<void()> m_onClick;
@@ -53,6 +61,12 @@ private:
 	bool m_hovered = false;
 
 	bool m_pressed = false;
+
+	AnimationToken m_bgAnimToken;
+	AnimationToken m_penAnimToken;
+
+	Color m_displayedBg{ 1.0f, 1.0f, 1.0f, 0.0f };
+	Color m_displayedPen{ 220.0f / 255.0f, 222.0f / 255.0f, 226.0f / 255.0f, 1.0f };
 
 };
 
