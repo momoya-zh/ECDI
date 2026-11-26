@@ -154,16 +154,25 @@ void GLRenderer::Initialize(const PlatformRenderContext& context)
 		return;
 	}
 
+#ifndef PFD_SUPPORT_COMPOSITION
+#define PFD_SUPPORT_COMPOSITION 0x00008000
+#endif
+
 	PIXELFORMATDESCRIPTOR want{};
 	want.nSize      = sizeof(want);
 	want.nVersion   = 1;
-	want.dwFlags    = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+	want.dwFlags    = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER | PFD_SUPPORT_COMPOSITION;
 	want.iPixelType = PFD_TYPE_RGBA;
 	want.cColorBits = 32;
 	want.cAlphaBits = 8;
 	want.iLayerType = PFD_MAIN_PLANE;
 
-	const int pixelFormat = ChoosePixelFormat(m_dc, &want);
+	int pixelFormat = ChoosePixelFormat(m_dc, &want);
+	if (pixelFormat == 0)
+	{
+		want.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+		pixelFormat = ChoosePixelFormat(m_dc, &want);
+	}
 	if (pixelFormat == 0 || !SetPixelFormat(m_dc, pixelFormat, &want))
 	{
 		Logger::Log(LogLevel::Error, L"GLRenderer: pixel format selection failed; GL backend disabled");
@@ -189,6 +198,18 @@ void GLRenderer::Initialize(const PlatformRenderContext& context)
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_DEPTH_TEST);
 
+	GLint maxTex = 0;
+	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+	m_maxTextureSize = (maxTex >= 256) ? static_cast<int>(maxTex) : GLGlyphAtlas::kSize;
+
+	// 加载 glBlendFuncSeparate（OpenGL 1.4+ / EXT）：衬底模式下保持正确的预乘目标 alpha 合成
+	void* blendSepProc = reinterpret_cast<void*>(wglGetProcAddress("glBlendFuncSeparate"));
+	if (blendSepProc == nullptr)
+	{
+		blendSepProc = reinterpret_cast<void*>(wglGetProcAddress("glBlendFuncSeparateEXT"));
+	}
+	m_blendFuncSeparate = reinterpret_cast<BlendFuncSeparateFn>(blendSepProc);
+
 	// ★★ 创建顺序不变量（详设 §3-⑧）：① context current → ② 图集初始化 → ③ ready
 	m_atlas = std::make_unique<GLGlyphAtlas>(m_pendingAtlasMaxPages);
 	m_atlas->Initialize();
@@ -208,6 +229,26 @@ void GLRenderer::Initialize(const PlatformRenderContext& context)
 	m_boundTexture = 0;
 
 	m_ready = true;
+}
+
+void GLRenderer::SetBackdropSurface(BackdropMode actual, std::uint32_t clearABGR)
+{
+	m_backdropActual = actual;
+	m_backdropClearABGR = clearABGR;
+}
+
+void GLRenderer::RestoreDefaultBlendFunc() const
+{
+	if (m_backdropActual != BackdropMode::None && m_blendFuncSeparate != nullptr)
+	{
+		// 衬底模式（Acrylic / Degraded）：RGB 按源 alpha 混合，目标 A 按 Porter-Duff SRC_OVER 累积
+		m_blendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+		                    GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	}
+	else
+	{
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	}
 }
 
 void GLRenderer::BeginFrame(const Color& background)
@@ -279,11 +320,23 @@ void GLRenderer::BeginFrame(const Color& background)
 	glMatrixMode(GL_MODELVIEW);
 	glLoadIdentity();
 
-	glClearColor(background.r, background.g, background.b, 1.0f);
+	if (m_backdropActual != BackdropMode::None)
+	{
+		// Phase 32 衬底清屏：clearABGR 为小端 BGRA 字节序（B=0..7, G=8..15, R=16..23, A=24..31）
+		const float b = static_cast<float>(m_backdropClearABGR & 0xFFu) / 255.0f;
+		const float g = static_cast<float>((m_backdropClearABGR >> 8) & 0xFFu) / 255.0f;
+		const float r = static_cast<float>((m_backdropClearABGR >> 16) & 0xFFu) / 255.0f;
+		const float a = static_cast<float>((m_backdropClearABGR >> 24) & 0xFFu) / 255.0f;
+		glClearColor(r, g, b, a);
+	}
+	else
+	{
+		glClearColor(background.r, background.g, background.b, 1.0f);
+	}
 	glClear(GL_COLOR_BUFFER_BIT);
 
 	glEnable(GL_BLEND);
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	RestoreDefaultBlendFunc();
 	glEnable(GL_TEXTURE_2D);
 	if (m_atlas)
 	{
@@ -330,38 +383,71 @@ void GLRenderer::DrawText(const Point& pos, const std::string& text,
 	//    **hinted 位图会在分数相位下采样**——笔画错相、粗细不一（实测「些许污染」）。
 	//    ⇒ pen / baseline 一律 floor 吸附；此后 advance / bearingX / bearingY 全为整数
 	//      （FreeType `advance.x >> 6` / `bitmap_left` / `bitmap_top`）⇒ 整行逐字对齐像素网格。
-	const float baseline = std::floor(pos.y) + std::floor(m_fontEngine->Ascent(font));
+	const float topY = std::floor(pos.y);
+	const float ascentPx = std::floor(m_fontEngine->Ascent(font));
+	const float descentPx = m_fontEngine->Descent(font);
+	const float baseline = topY + ascentPx;
+
+	// ★ 裁剪提前剔除（与 GDIBackend Phase 28 长文本裁剪对齐）：
+	//   完全落在裁剪区外或空裁剪区直接返回；水平方向跳过裁剪区左侧字形（不上传图集），超右界即早停
+	const bool hasClip = !m_clipStack.empty();
+	RECT activeClip{};
+	if (hasClip)
+	{
+		activeClip = m_clipStack.back();
+		if (activeClip.left >= activeClip.right || activeClip.top >= activeClip.bottom)
+		{
+			return;
+		}
+		const float lineHeightPx = m_fontEngine->LineHeight(font)
+			* static_cast<float>(m_fontEngine->Dpi()) / 96.0f;
+		const float inkSpanPx = (std::max)(lineHeightPx, ascentPx + descentPx);
+		if (topY - 2.0f >= static_cast<float>(activeClip.bottom)
+		    || topY + inkSpanPx + 2.0f <= static_cast<float>(activeClip.top))
+		{
+			return;
+		}
+	}
 
 	float pen = std::floor(pos.x);
 	Shade(color);
 
+	constexpr float kClipLeftMargin = 4.0f;    // 保护斜体/负 bearingX 悬垂
+	constexpr float kClipRightMargin = 2.0f;   // 保护右界跨界字形
+
 	for (const char32_t cp : DecodeUtf8(text))
 	{
-		const std::uint32_t glyphIndex = m_fontEngine->GlyphIndex(font, cp);
-		if (glyphIndex == 0)
+		if (hasClip && pen >= static_cast<float>(activeClip.right) + kClipRightMargin)
 		{
-			// ★★ 审计 #62 / H2：**缺字形也必须推进笔位**（与测量链同源）。
-			//   修复前本处直接 `continue` ⇒ **不推进**；而测量链（`FontEngine::AdvanceOf`）
-			//   对 gid==0 **仍真加载** `.notdef` 并返回其**非零** advance（见 `AdvanceOf`
-			//   的 `glyphIndex != 0` 只门控 **memo**、不门控 `FT_Load_Char`）⇒
-			//   「测出来的宽」比「画出来的宽」多一个 `.notdef` advance ⇒
-			//   **该字符之后的所有字形整体左移、互相重叠；TextBox 光标与已绘制文字错位**。
-			//   ★ GDI **无此问题**：`TextOutW` 会真画 `.notdef` 并推进，与
-			//     `GetTextExtentPoint32W` 同源。
-			//   ★ 触发人群：任何 face 不覆盖的码点——emoji、生僻 CJK、SimSun 里的 `✔`/方框字符。
-			//   ★★ **必须只改绘制侧**：`FontEngine::AdvanceOf` 的 memo 策略
-			//      （「gid = 0 永不入 memo」，`FontEngine.cpp:93-94` 有意为之）**一字不动**——
-			//      动它会改掉测量基准（审计 M15 明确要求「修 H2 时保持本处不动」）。
-			//   ★ 取法 = `AdvancePx`（走**同一个** `Impl::AdvanceOf`）⇒ 「测」与「画」同源。
+			break;   // 后续字形均在裁剪区右侧之外，提前终止
+		}
+
+		if (hasClip && pen < static_cast<float>(activeClip.left))
+		{
 			long advancePx = 0;
 			if (m_fontEngine->AdvancePx(font, cp, advancePx))
 			{
-				pen += static_cast<float>(advancePx);   // ★ 位置推进（不绘制——face 确实无此字形）
+				if (pen + static_cast<float>(advancePx) + kClipLeftMargin < static_cast<float>(activeClip.left))
+				{
+					pen += static_cast<float>(advancePx);
+					continue;   // 完全位于裁剪区左侧之外，仅推进笔位、不触发字形栅格化与图集上传
+				}
+			}
+		}
+
+		const FontEngine::ResolvedGlyph resolved = m_fontEngine->ResolveGlyph(font, cp);
+		if (resolved.faceId == 0 || resolved.glyphIndex == 0)
+		{
+			// ★★ 审计 #62 / H2：主 face 与回退链均缺字形时仍须推进笔位（与测量链同源）。
+			long advancePx = 0;
+			if (m_fontEngine->AdvancePx(font, cp, advancePx))
+			{
+				pen += static_cast<float>(advancePx);   // ★ 位置推进（不绘制——主 face 与回退链均无此字形）
 			}
 			continue;
 		}
 
-		const GlyphKey key{ faceId, glyphIndex, pixelSize,
+		const GlyphKey key{ resolved.faceId, resolved.glyphIndex, pixelSize,
 		                    static_cast<std::uint8_t>(HintingMode::Normal) };
 		const std::size_t missBefore = m_atlas->MissCount();
 		const GlyphSlot slot = m_atlas->GetOrCreate(key, *m_fontEngine);
@@ -399,22 +485,25 @@ void GLRenderer::DrawLine(const Point& start, const Point& end, float width, con
 		return;
 	}
 
+	if (grid.width > GLGlyphAtlas::kSize || grid.height > GLGlyphAtlas::kSize)
+	{
+		if (DrawCoverageGridDirect(grid, color))
+		{
+			return;
+		}
+		const float halfWidth = (std::max)(0.5f, static_cast<float>(std::lround(width)) * 0.5f);
+		Shade(color);
+		SolidSegment(start.x, start.y, end.x, end.y, halfWidth);
+		return;
+	}
+
 	const GlyphSlot slot = LineSlot(grid, start.x, start.y, end.x, end.y, width);
 	if (!slot.valid)
 	{
-		// ★★ 审计 #62 / L10：图集满 ⇒ 走 **legacy 实心降级**（不整线消失）。
-		//   缺陷（修复前）：本处直接 `return` ⇒ 图集满时**整条线不画**——
-		//   可达消费者：勾选标记 `✔`（`DrawLine` 画）、进度条刻度、分隔线。表现为
-		//   「勾选标记凭空消失」。⚠️ 这是**可用性缺陷**（不是崩溃）——图集满本身就罕见，
-		//   但「稀有资源耗尽 ⇒ UI 部件消失」是**静默失效**，无日志、无告警、无从诊断。
-		//   ★ **GDI 同款哲学**（`GDIBackend.cpp:876` 原文）：「**宁可无 AA，不可缺绘制**」——
-		//     GDI 在 `DrawLineAA` 的补丁面分配失败时**降级**到 `DrawLineLegacy`（无 AA 实心线），
-		//     而不是跳过。本处是 GL 侧的对等实现。
-		//   ★ 实现 = 复用 `SolidSegment`（**既有**件——`DrawFocusRect` 已在用，零新增 API）：
-		//     以起点-终点为轴、半宽 `max(0.5, lround(width)/2)` 的实心线段四边形。
-		//   ⚠️ 与 AA 路径的**非等价性如实记账**：AA 路径走图集覆盖度（亚像素边界平滑），
-		//     降级路径是硬边 ⇒ **slope/粗细与正常路径略有差异**。这是有意的取舍：
-		//     「画出一条粗一点的实线」优于「什么都不画」。
+		if (DrawCoverageGridDirect(grid, color))
+		{
+			return;
+		}
 		const float halfWidth = (std::max)(0.5f, static_cast<float>(std::lround(width)) * 0.5f);
 		Shade(color);
 		SolidSegment(start.x, start.y, end.x, end.y, halfWidth);
@@ -451,20 +540,26 @@ void GLRenderer::DrawArc(const Point& center, float radius,
 		return;
 	}
 
-	// ★ **GL 侧没有 AA 开关**（实测：本类无 `m_antiAliasing` 之类的成员，也没有
-	//   `SetAntiAliasing`——`GLRenderer` 全部绘制都走图集覆盖度，AA 是它的**唯一**形态）。
-	//   ⇒ PD33-C 在 GL 侧**无对应物**，`binarize` 在此的**唯一真实用途 = 图集满重试**
-	//   （详设 △7 的 E33-1 已如实登记这处「初设 PD33-C 对 GL 不适用」）。
+	if (grid.width > GLGlyphAtlas::kSize || grid.height > GLGlyphAtlas::kSize)
+	{
+		if (!DrawCoverageGridDirect(grid, color))
+		{
+			Logger::Log(LogLevel::Warning,
+			            L"GLRenderer: oversized arc direct upload failed - arc skipped");
+		}
+		return;
+	}
+
 	GlyphSlot slot = ArcSlot(grid, p, /*binarize=*/false);
 	if (!slot.valid)
 	{
-		// ★★ 降级（PD33-D / C33-7）：图集满 ⇒ **先试二值化槽位**（硬边弧体积不变，
-		//   但内容更简、且**可能命中既有的硬边缓存**），**绝不**退回 `SolidSegment`——
-		//   那是**直线段四边形**，会把弧降级成直线（C33-7 明令禁止）。
 		slot = ArcSlot(grid, p, true);
 		if (!slot.valid)
 		{
-			// 图集真的没有空间：**不画 + 一次 Warning**（L33-6——如实登记为有意的能力边界）
+			if (DrawCoverageGridDirect(grid, color))
+			{
+				return;
+			}
 			Logger::Log(LogLevel::Warning,
 			            L"GLRenderer: glyph atlas full - arc skipped");
 			return;
@@ -490,15 +585,18 @@ void GLRenderer::DrawRoundedRect(const Rect& rect, float cornerRadius, const Col
 		return;
 	}
 
-	// ★ 审计 M16：半径钳制改**整数口径**（与 GDI `GDIBackend.cpp:861-865` 逐字同式）——
-	//   ① 量化 `lround(cornerRadius)`；② 上界 `min(w,h) / 2`（**整数**除法）；
-	//   ③ clamp；④ effective 整数半径即角掩码键。
-	//   首版用 `min(w,h)*0.5f` + `lround` ⇒ **奇数边长下 2R > min**：如 5×5 得 R=3，
-	//   2R=6 > 5 ⇒ 三条「互不重叠」带（下方 :296-298）实际重叠 ⇒ 半透明色二次混合，
-	//   且 :294 自称的 `2R <= min(w,h)` 不变式为假。整数 `/2` 恒保证 2R <= min。
-	//   ★ 可达消费者：`ProgressBar` 默认 `effectiveRadius = GetHeight()/2`（奇数高即触发）。
-	const int w = static_cast<int>(rect.width);
-	const int h = static_cast<int>(rect.height);
+	// ★ Phase 34 统一边量化口径（与 GDIBackend::DrawRoundedRect 的 ToPixelBox 逐字同源）：
+	//   边取 QuantizeEdge(floor)，宽高由右/下边减左/上边导出，杜绝分数尺寸截断少 1px
+	const int left   = BackendContract::QuantizeEdge(rect.x);
+	const int top    = BackendContract::QuantizeEdge(rect.y);
+	const int right  = BackendContract::QuantizeEdge(rect.x + rect.width);
+	const int bottom = BackendContract::QuantizeEdge(rect.y + rect.height);
+	const int w = right - left;
+	const int h = bottom - top;
+	if (w <= 0 || h <= 0)
+	{
+		return;
+	}
 	const int roundedRadius   = static_cast<int>(std::lround(cornerRadius));
 	const int maxRadius       = (std::min)(w, h) / 2;
 	const int radius          = std::clamp(roundedRadius, 0, maxRadius);
@@ -508,35 +606,34 @@ void GLRenderer::DrawRoundedRect(const Rect& rect, float cornerRadius, const Col
 		return;
 	}
 
-	const float x = rect.x, y = rect.y;
+	const float x = static_cast<float>(left);
+	const float y = static_cast<float>(top);
+	const float fw = static_cast<float>(w);
+	const float fh = static_cast<float>(h);
 	const float fr = static_cast<float>(radius);
 	Shade(color);
 
-	// ★ 三条**互不重叠**的实心带（★ 与 GDI 的 `DrawRoundedRectOpaqueAA` 同款几何）——
-	//   原实现的「竖带（全高）+ 横带（全宽）」在**中心区域重叠**，半透明色被二次混合
-	//   ⇒ 实测中心明显变深、外圈偏浅（可见的「回」字形）。★ 整数 clamp 保证
-	//   `2R <= min(w,h)`（M16 修复前该不变式为假），三条带的宽高恒 >= 0；
-	//   零尺寸者自然退化（真圆时三条带全零 ⇒ 仅四角拼成整圆）。
-	TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x, y + fr, w, h - 2.0f * fr);            // 中带（全宽）
-	TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x + fr, y, w - 2.0f * fr, fr);           // 上带
-	TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x + fr, y + h - fr, w - 2.0f * fr, fr);  // 下带
+	// ★ 三条**互不重叠**的实心带（与 GDI 的 `DrawRoundedRectOpaqueAA` 同款几何）
+	TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x, y + fr, fw, fh - 2.0f * fr);            // 中带（全宽）
+	TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x + fr, y, fw - 2.0f * fr, fr);           // 上带
+	TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x + fr, y + fh - fr, fw - 2.0f * fr, fr); // 下带
 
 	const GlyphSlot corner = CornerSlot(radius);
 	if (!corner.valid)
 	{
 		// ★★ 审计 #62 / L10（第二个落点）：图集满 ⇒ 补上四角的**实心降级**，不留四个黑洞。
-		TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x,         y,         fr, fr);   // TL
-		TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x + w - fr, y,         fr, fr);   // TR
-		TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x,         y + h - fr, fr, fr);   // BL
-		TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x + w - fr, y + h - fr, fr, fr);   // BR
+		TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x,          y,          fr, fr);   // TL
+		TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x + fw - fr, y,          fr, fr);   // TR
+		TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x,          y + fh - fr, fr, fr);   // BL
+		TexturedQuad(m_solid.texture, m_solid.x, m_solid.y, 1, 1, x + fw - fr, y + fh - fr, fr, fr);   // BR
 		return;
 	}
 
 	// 四角复用**同一份 canonical 掩码**，靠 UV 翻转取向（分 4 次调用 —— 与 GDI 的角索引变换等价）
-	TexturedQuadUV(corner.texture, corner.x, corner.y, radius, radius, x, y, fr, fr, false, false);                       // TL
-	TexturedQuadUV(corner.texture, corner.x, corner.y, radius, radius, x + w - fr, y, fr, fr, true, false);               // TR
-	TexturedQuadUV(corner.texture, corner.x, corner.y, radius, radius, x, y + h - fr, fr, fr, false, true);               // BL
-	TexturedQuadUV(corner.texture, corner.x, corner.y, radius, radius, x + w - fr, y + h - fr, fr, fr, true, true);       // BR
+	TexturedQuadUV(corner.texture, corner.x, corner.y, radius, radius, x,          y,          fr, fr, false, false); // TL
+	TexturedQuadUV(corner.texture, corner.x, corner.y, radius, radius, x + fw - fr, y,          fr, fr, true,  false); // TR
+	TexturedQuadUV(corner.texture, corner.x, corner.y, radius, radius, x,          y + fh - fr, fr, fr, false, true);  // BL
+	TexturedQuadUV(corner.texture, corner.x, corner.y, radius, radius, x + fw - fr, y + fh - fr, fr, fr, true,  true);  // BR
 }
 
 void GLRenderer::DrawImage(const Rect& dest, const Image& image)
@@ -609,7 +706,7 @@ void GLRenderer::DrawImage(const Rect& dest, const Image& image)
 	glTexCoord2f(0.0f, 1.0f); glVertex2f(Snap(dest.x), Snap(dest.y + dest.height));
 	glEnd();
 
-	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	RestoreDefaultBlendFunc();
 	if (transientTexture != 0)
 	{
 		glDeleteTextures(1, &transientTexture);
@@ -625,13 +722,11 @@ void GLRenderer::PushClip(const Rect& rect)
 		return;
 	}
 
-	// 焦点框以 lround 后的像素索引定位；裁切区必须使用相同的量化规则。
-	// 否则缩放产生的 .5 坐标会使右/下边比 scissor 多出一个像素，进而被裁掉。
-	// 注意：GDI PushClip 自 Phase 34 起走 floor（ToPixelRect = QuantizeEdge），本处 lround
-	// 为跨后端已知 ≤1px 残差（deferred #75）——GL 内部与焦点框顶点的同口径不受影响。
-	RECT rc{ static_cast<LONG>(std::lround(rect.x)), static_cast<LONG>(std::lround(rect.y)),
-	         static_cast<LONG>(std::lround(rect.x + rect.width)),
-	         static_cast<LONG>(std::lround(rect.y + rect.height)) };
+	// 与 GDI Phase 34（ToPixelRect = BackendContract::QuantizeEdge）及下方 DrawFocusRect 统一走 floor 边量化（闭合 #75 ①）
+	RECT rc{ static_cast<LONG>(BackendContract::QuantizeEdge(rect.x)),
+	         static_cast<LONG>(BackendContract::QuantizeEdge(rect.y)),
+	         static_cast<LONG>(BackendContract::QuantizeEdge(rect.x + rect.width)),
+	         static_cast<LONG>(BackendContract::QuantizeEdge(rect.y + rect.height)) };
 	if (!m_clipStack.empty())
 	{
 		const RECT& top = m_clipStack.back();
@@ -668,14 +763,15 @@ void GLRenderer::DrawFocusRect(const Rect& rect, float cornerRadius, const Color
 	//    连续 **3px 实 + 3px 空**，圆角跟随 `cornerRadius`。
 	//    ★ 修正（原实现）：忽略 `cornerRadius` 画方框 ⇒ 圆角控件的焦点框在**四角外凸**，
 	//      与 GDI 的圆角焦点框语义不符（契约 C-5：同 `RenderCommand` ⇒ 同语义操作）。
-	const float fLeft   = static_cast<float>(std::lround(rect.x));
-	const float fTop    = static_cast<float>(std::lround(rect.y));
-	const float fRight  = static_cast<float>(std::lround(rect.x + rect.width) - 1);
-	const float fBottom = static_cast<float>(std::lround(rect.y + rect.height) - 1);
+	// 与 GDIBackend::DrawFocusRect / PushClip 统一走 BackendContract::QuantizeEdge（floor）
+	const float fLeft   = static_cast<float>(BackendContract::QuantizeEdge(rect.x));
+	const float fTop    = static_cast<float>(BackendContract::QuantizeEdge(rect.y));
+	const float fRight  = static_cast<float>(BackendContract::QuantizeEdge(rect.x + rect.width) - 1);
+	const float fBottom = static_cast<float>(BackendContract::QuantizeEdge(rect.y + rect.height) - 1);
 
 	// 弧心基于**几何边界** [x, x+w) × [y, y+h)——与 `DrawRoundedRect` 的形状语义一致（GDI 同款修正）
-	const float gRight  = static_cast<float>(std::lround(rect.x + rect.width));
-	const float gBottom = static_cast<float>(std::lround(rect.y + rect.height));
+	const float gRight  = static_cast<float>(BackendContract::QuantizeEdge(rect.x + rect.width));
+	const float gBottom = static_cast<float>(BackendContract::QuantizeEdge(rect.y + rect.height));
 	const float r = (std::min)(cornerRadius, (std::min)(gRight - fLeft, gBottom - fTop) * 0.5f);
 
 	struct Seg
@@ -862,6 +958,100 @@ void GLRenderer::BindTexture(unsigned int tex)
 		glBindTexture(GL_TEXTURE_2D, glTex);
 		m_boundTexture = glTex;
 	}
+}
+
+bool GLRenderer::DrawCoverageGridDirect(const LineCoverageGrid& grid, const Color& color)
+{
+	if (!m_ready || grid.Empty() || grid.width <= 0 || grid.height <= 0)
+	{
+		return false;
+	}
+
+	const int maxTile = (std::max)(256, m_maxTextureSize);
+	GLuint tex = 0;
+	glGenTextures(1, &tex);
+	if (tex == 0)
+	{
+		return false;
+	}
+
+	m_boundTexture = 0;
+	glBindTexture(GL_TEXTURE_2D, tex);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	Shade(color);
+
+	if (grid.width <= maxTile && grid.height <= maxTile)
+	{
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_ALPHA, grid.width, grid.height, 0,
+		             GL_ALPHA, GL_UNSIGNED_BYTE, grid.coverage.data());
+		const float x0 = Snap(static_cast<float>(grid.originX));
+		const float y0 = Snap(static_cast<float>(grid.originY));
+		const float x1 = Snap(static_cast<float>(grid.originX + grid.width));
+		const float y1 = Snap(static_cast<float>(grid.originY + grid.height));
+		glBegin(GL_QUADS);
+		glTexCoord2f(0.0f, 0.0f); glVertex2f(x0, y0);
+		glTexCoord2f(1.0f, 0.0f); glVertex2f(x1, y0);
+		glTexCoord2f(1.0f, 1.0f); glVertex2f(x1, y1);
+		glTexCoord2f(0.0f, 1.0f); glVertex2f(x0, y1);
+		glEnd();
+	}
+	else
+	{
+		std::vector<std::uint8_t> tileBuf;
+		for (int ty = 0; ty < grid.height; ty += maxTile)
+		{
+			const int th = (std::min)(maxTile, grid.height - ty);
+			for (int tx = 0; tx < grid.width; tx += maxTile)
+			{
+				const int tw = (std::min)(maxTile, grid.width - tx);
+				tileBuf.resize(static_cast<std::size_t>(tw) * static_cast<std::size_t>(th));
+				bool anyNonZero = false;
+				for (int row = 0; row < th; ++row)
+				{
+					const std::uint8_t* src = grid.coverage.data()
+						+ static_cast<std::size_t>(ty + row) * static_cast<std::size_t>(grid.width)
+						+ static_cast<std::size_t>(tx);
+					std::uint8_t* dst = tileBuf.data()
+						+ static_cast<std::size_t>(row) * static_cast<std::size_t>(tw);
+					std::memcpy(dst, src, static_cast<std::size_t>(tw));
+					if (!anyNonZero)
+					{
+						for (int col = 0; col < tw; ++col)
+						{
+							if (dst[col] != 0)
+							{
+								anyNonZero = true;
+								break;
+							}
+						}
+					}
+				}
+				if (!anyNonZero)
+				{
+					continue;   // 跳过全空分块
+				}
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_ALPHA, tw, th, 0,
+				             GL_ALPHA, GL_UNSIGNED_BYTE, tileBuf.data());
+				const float x0 = Snap(static_cast<float>(grid.originX + tx));
+				const float y0 = Snap(static_cast<float>(grid.originY + ty));
+				const float x1 = Snap(static_cast<float>(grid.originX + tx + tw));
+				const float y1 = Snap(static_cast<float>(grid.originY + ty + th));
+				glBegin(GL_QUADS);
+				glTexCoord2f(0.0f, 0.0f); glVertex2f(x0, y0);
+				glTexCoord2f(1.0f, 0.0f); glVertex2f(x1, y0);
+				glTexCoord2f(1.0f, 1.0f); glVertex2f(x1, y1);
+				glTexCoord2f(0.0f, 1.0f); glVertex2f(x0, y1);
+				glEnd();
+			}
+		}
+	}
+
+	glDeleteTextures(1, &tex);
+	m_boundTexture = 0;
+	BindTexture(m_solid.texture != 0 ? m_solid.texture : (m_atlas ? m_atlas->Texture() : 0));
+	return true;
 }
 
 void GLRenderer::ClearImageCache()
@@ -1054,9 +1244,9 @@ GlyphSlot GLRenderer::CornerSlot(int radius)
 GlyphSlot GLRenderer::LineSlot(const LineCoverageGrid& grid,
                                float x0, float y0, float x1, float y1, float width)
 {
-	// ★ 几何量化到 1/8 px 作键
+	// ★ 几何量化到 1/8 px + 网格原点作键（与 ArcSlot 同款：防止跨整数边界时复用旧位图漂移 1px）
 	const auto key = std::make_tuple(
-		grid.width, grid.height,
+		grid.width, grid.height, grid.originX, grid.originY,
 		static_cast<int>(std::lround(x0 * 8.0f)), static_cast<int>(std::lround(y0 * 8.0f)),
 		static_cast<int>(std::lround(x1 * 8.0f)), static_cast<int>(std::lround(y1 * 8.0f)),
 		static_cast<int>(std::lround(width * 8.0f)));

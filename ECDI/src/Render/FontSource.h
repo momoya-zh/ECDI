@@ -60,6 +60,10 @@ public:
 	/// @brief 枚举系统已安装字体文件路径（Phase 46 D46-5 ⓒ；编码契约同 `ResolveFile`）
 	/// @details ★ 默认返回空集（非 Win32 源或测试替身零改动编译；仅 `Win32FontSource` 覆写）。
 	virtual std::vector<std::string> EnumerateInstalledFiles() const { return {}; }
+
+	/// @brief 缺字形回退字体文件路径列表（按优先级排序；编码契约同 `ResolveFile`）
+	/// @details ★ 默认返回空集（测试替身零改动编译；仅 `Win32FontSource` 覆写）。
+	virtual std::vector<std::string> FallbackFontFiles() const { return {}; }
 };
 
 }

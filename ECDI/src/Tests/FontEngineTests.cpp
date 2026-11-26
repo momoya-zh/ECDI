@@ -477,6 +477,61 @@ void Test62AdvancePxForMappedGlyph()
 	EXPECT_TRUE(a >= static_cast<long>(w.width) - 1 && a <= static_cast<long>(w.width) + 1);
 }
 
+// ── 多字体回退链（Consolas + CJK / 符号混排）与回退源检查 ──
+void TestFontFallbackChainCjkAndSymbol()
+{
+	auto engine = MakeEngine(96);
+	const Font consolas{ 16.0f, "Consolas", 400, false };
+	const FaceId primaryId = engine->FaceIdFor(consolas.family, consolas.weight, consolas.italic);
+	EXPECT_TRUE(primaryId != 0);
+
+	// ① Win32FontSource 提供非空回退字体列表
+	const Win32FontSource src;
+	EXPECT_TRUE(!src.FallbackFontFiles().empty());
+
+	// ② Consolas 主 face 不含中文 '中'，但经回退链可解析并栅格化
+	const char32_t cjk = U'\u4E2D';   // '中'
+	EXPECT_EQ(engine->GlyphIndex(consolas, cjk), static_cast<std::uint32_t>(0));
+	const FontEngine::ResolvedGlyph resolvedCjk = engine->ResolveGlyph(consolas, cjk);
+	EXPECT_TRUE(resolvedCjk.faceId != 0);
+	EXPECT_TRUE(resolvedCjk.faceId != primaryId);
+	EXPECT_TRUE(resolvedCjk.glyphIndex != 0);
+
+	GlyphBitmap cjkBmp;
+	EXPECT_TRUE(engine->Glyph(consolas, cjk, cjkBmp));
+	EXPECT_TRUE(cjkBmp.width > 0 && cjkBmp.height > 0 && cjkBmp.advance > 0.0f);
+
+	// ③ 常用符号 ✔ (U+2714) 经回退链可解析并栅格化
+	const char32_t check = static_cast<char32_t>(0x2714);
+	const FontEngine::ResolvedGlyph resolvedCheck = engine->ResolveGlyph(consolas, check);
+	EXPECT_TRUE(resolvedCheck.faceId != 0);
+	EXPECT_TRUE(resolvedCheck.glyphIndex != 0);
+	GlyphBitmap checkBmp;
+	EXPECT_TRUE(engine->Glyph(consolas, check, checkBmp));
+	EXPECT_TRUE(checkBmp.width > 0 && checkBmp.height > 0);
+
+	// ④ 测宽与断行同源（Consolas 混排 ASCII + CJK + 符号）
+	const std::string mixed = WideToUTF8(L"Hello \u4E16\u754C \u2714");
+	const Size full = engine->MeasureText(consolas, mixed);
+	const TextFit fitAll = engine->FitText(consolas, mixed, 0, 1e9f);
+	EXPECT_EQ(fitAll.width, full.width);
+	EXPECT_TRUE(full.width > engine->MeasureText(consolas, "Hello  ").width);
+
+	// ⑤ 回退 face 继承字重/斜体样式（Bold+Italic 绑定到独立 FaceId）
+	const Font consolasBoldItalic{ 16.0f, "Consolas", 700, true };
+	const FontEngine::ResolvedGlyph resolvedStyled = engine->ResolveGlyph(consolasBoldItalic, cjk);
+	EXPECT_TRUE(resolvedStyled.faceId != 0);
+	EXPECT_TRUE(resolvedStyled.faceId != resolvedCjk.faceId);
+
+	// ⑥ 全链均不含的私用区码点仍返回 glyphIndex == 0 且 Glyph 返回 false
+	const char32_t pua = static_cast<char32_t>(0x10FFFD);
+	const FontEngine::ResolvedGlyph resolvedPua = engine->ResolveGlyph(consolas, pua);
+	EXPECT_EQ(resolvedPua.faceId, primaryId);
+	EXPECT_EQ(resolvedPua.glyphIndex, static_cast<std::uint32_t>(0));
+	GlyphBitmap puaBmp;
+	EXPECT_FALSE(engine->Glyph(consolas, pua, puaBmp));
+}
+
 void ECDI::Test::RegisterFontEngineTests()
 {
 	GetTestRegistry().Add("FontEngine.PixelSize",          &Test26PixelSize);                      // T26-1
@@ -496,4 +551,5 @@ void ECDI::Test::RegisterFontEngineTests()
 	GetTestRegistry().Add("FontEngine.AdvancePxConsistentMeasure", &Test62AdvancePxConsistentWithMeasure);
 	GetTestRegistry().Add("FontEngine.AdvancePxSameNotdef",   &Test62AdvancePxSameNotdefForDifferentUnmapped);
 	GetTestRegistry().Add("FontEngine.AdvancePxMapped",       &Test62AdvancePxForMappedGlyph);
+	GetTestRegistry().Add("FontEngine.FallbackChainCjkAndSymbol", &TestFontFallbackChainCjkAndSymbol);
 }

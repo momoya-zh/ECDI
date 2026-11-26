@@ -831,6 +831,50 @@ void Test92GdiEndToEndOverhangInkRasterization()
     }
 }
 
+void TestFreeTypeAscentDescentDpiSync()
+{
+    auto engine = std::make_shared<FontEngine>();
+    engine->SetFontSource(std::make_unique<Win32FontSource>());
+    engine->SetDpi(96);
+    EXPECT_EQ(engine->Dpi(), 96);
+
+    FreeTypeTextMeasurer ft(engine);
+
+    for (const char* family : { "Consolas", "Segoe UI", "SimSun" }) {
+        const Font f{ 16.0f, family, 400 };
+        engine->SetDpi(96);
+        const float asc96 = ft.Ascent(f);
+        const float desc96 = ft.Descent(f);
+        EXPECT_TRUE(asc96 > 0.0f);
+        EXPECT_TRUE(desc96 > 0.0f);
+        EXPECT_NEAR(asc96, std::floor(engine->Ascent(f)), kEps);
+        EXPECT_NEAR(desc96, engine->Descent(f), kEps);
+
+        // 模拟跨屏 DPI 变更（例如 GLRenderer::BeginFrame 刷新共享 FontEngine 的 DPI）
+        for (int newDpi : { 144, 192 }) {
+            engine->SetDpi(newDpi);
+            EXPECT_EQ(engine->Dpi(), newDpi);
+
+            const float ascScaled = ft.Ascent(f);
+            const float descScaled = ft.Descent(f);
+            const float expectedAsc = std::floor(engine->Ascent(f)) * 96.0f / static_cast<float>(newDpi);
+            const float expectedDesc = engine->Descent(f) * 96.0f / static_cast<float>(newDpi);
+
+            EXPECT_NEAR(ascScaled, expectedAsc, kEps);
+            EXPECT_NEAR(descScaled, expectedDesc, kEps);
+            // DIP 语义对基准 DPI 近似不敏感（修前除以旧 m_dpi=96 会放大到 1.5x / 2.0x）
+            EXPECT_NEAR(ascScaled, asc96, 1.0f);
+            EXPECT_NEAR(descScaled, desc96, 1.0f);
+        }
+    }
+
+    // 空引擎兜底语义
+    FreeTypeTextMeasurer nullFt(nullptr);
+    const Font fallbackFont{ 15.0f, "Consolas", 400 };
+    EXPECT_NEAR(nullFt.Ascent(fallbackFont), fallbackFont.size, kEps);
+    EXPECT_NEAR(nullFt.Descent(fallbackFont), 0.0f, kEps);
+}
+
 void ECDI::Test::RegisterTextMeasurerTests()
 {
     GetTestRegistry().Add("TextMeasurer.UsesWindowDpi",      &Test26MeasurerUsesWindowDpi);   // T26-10
@@ -844,4 +888,5 @@ void ECDI::Test::RegisterTextMeasurerTests()
     GetTestRegistry().Add("TextMeasurer.AscentInterfaceContract",       &Test45AscentInterfaceContract);         // T45-9
     GetTestRegistry().Add("TextMeasurer.GdiDescentAndCacheContract",    &Test92GdiTextMeasurerDescentAndCache);  // #92 (T6)
     GetTestRegistry().Add("TextMeasurer.GdiOverhangInkRasterization",   &Test92GdiEndToEndOverhangInkRasterization); // #91/#92 (T2)
+    GetTestRegistry().Add("TextMeasurer.FreeTypeAscentDescentDpiSync",  &TestFreeTypeAscentDescentDpiSync);
 }

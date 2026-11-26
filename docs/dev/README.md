@@ -20,9 +20,9 @@
 ---
 
 
-## 开发进度（2026-11-15 更新）
+## 开发进度（2026-11-26 更新）
 
-> **当前规模锚点**：测试 **638** 用例 · 公共头文件 **102** · `docs/` **229** 篇文档（分批里程碑与演进史见 [roadmap-deferred.md §8](roadmap-deferred.md)）。
+> **当前规模锚点**：测试 **653** 用例 · 公共头文件 **102** · `docs/` **229** 篇文档（分批里程碑与演进史见 [roadmap-deferred.md §8](roadmap-deferred.md)）。
 
 ### ✅ 已完成
 
@@ -82,6 +82,8 @@
 | 专项小修（#91–#93） | GDI 混合字体基线对齐（`GetTextMetricsW` 基线偏移）与斜体/下伸部溢出防护（`clip` 兜底扩展） | ✅ 完成 2026-11-15（[专项设计稿](gdi-mixed-font-baseline-and-overhang-design.md)） |
 | Phase 46 | GL/FreeType 字体能力对齐（合成粗体 `w>=551` / `B->O` 合成斜体 / 惰性 `FT_Get_Sfnt_Name` 中文族名解析 + `GLGlyphAtlas` 饱和观测，#94，收编 `#69` / `L45-1` / `C36-4`） | ✅ 收口 2026-11-15（Batch 0–2 落地；622 用例，头 102，MinGW/Clang 验证） |
 | Phase 47 | GL 后端渲染缓存与自动化像素验证（`GLGlyphAtlas` 扩容淘汰 + `DrawImage` 128-bit 哈希纹理缓存 + WGL 离屏像素夹具，#95，关闭 `#75` ③） | ✅ 收口 2026-11-16（Batch 0–2 落地 6 文件；631 用例，头 102，MinGW/Clang 验证） |
+| 专项对齐（#96） | GL 后端全量对齐收尾（跨屏 DPI/`Descent` · HKCU 字体与多字体回退 · `SetBackdropSurface` 雾面 · 超大线/弧直传 · `floor` 量化统一 · `FT_PIXEL_MODE_MONO` 内嵌点阵，关闭 `#75` ①） | ✅ 收口 2026-11-26（四构建链 651/651 通过 + `ModelProbe --gl` 实机目视对照） |
+| 专项收口（#80） | 动画驱动连续几何变化与布局管线无接缝（`CollapsiblePanel` 基准抹零防护 + 父布局 0 帧滞后重排 + 中途 Toggle 基准保护） | ✅ 收口 2026-11-26（653 用例，头 102） |
 
 ### 🔄 当前
 

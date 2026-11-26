@@ -420,6 +420,14 @@ public:
 	//    立即析构 —— 框架无法拦截（`RemoveChild` 是既有公共原语、其「立即交回所有权」语义不作废）。
 	//    安全的删除入口 = `RequestRemove`。
 
+protected:
+
+	/// @brief 当前是否处于根布局结算期（`Layout::Arrange` 写回阶段，#80 供 `CollapsiblePanel` 等区分外部改尺寸与布局跨轴填充）
+	[[nodiscard]] bool IsInLayoutArrange() const noexcept;
+
+	/// @brief 直接父节点是否挂载了 Layout（#80 供动画几何驱动判断是否由父布局接管位置）
+	[[nodiscard]] bool HasParentLayout() const noexcept{ return ParentHasLayout(); }
+
 private:
 
 	/// @brief 登记「本次派发的祖先链」为存活保护（由 Application 在派发开始时调用）

@@ -1,6 +1,6 @@
 # ECDI 延期事项排期总表（roadmap-deferred）
 
-> 状态：v2.121（2026-11-16）｜Phase 47（#95）已收口 · 排期总表
+> 状态：v2.123（2026-11-26）｜#80 动画与布局管线衔接已收口 · 排期总表
 > 作用：汇总全项目延期 / 记账 / 待做 / 已收口决策及重启条件；详细三件套与验收读数见各 Phase 文档与 [docs/dev/README.md](README.md)。
 
 ## 1. Phase 7 平台抽象 + 测试体系（v1.0 转库前硬性前置；2026-08-15 裁决拆 7.1/7.2）
@@ -159,12 +159,13 @@
 | **93** | **`Widget::AutoSize` 浮点高度向零截断（`REQ-22`）** | 亚像素裁切风险 | **2026-11-15**（同上） | 向上取整高度保护非整数 DIP 包络不被静默裁掉 1px。 |
 | **94** | **GL/FreeType 字体能力对齐（合成粗体 / 合成斜体 + 中文字体族名解析）** | 跨后端对齐（收编 `#69` / `L45-1` / `C36-4`） | **Phase 46**（2026-11-15） | `GLGlyphAtlas` 饱和观测 + `FontEngine` 双层面池与 `ApplySynthesis`（`w>=551`、`B->O`）+ 单趟惰性 `FT_Get_Sfnt_Name`（`n1-only`、上限 1024）+ `CB-1/2`；10 内部/测试文件，Batch 0→1→2，`615->622`，MinGW/Clang 验证。 |
 | **95** | **GL 后端渲染缓存与自动化渲染验证（`GLGlyphAtlas` 扩容淘汰 + `DrawImage` 纹理缓存 + WGL 离屏像素夹具）** | 渲染基础设施（关闭 `#75` ③，关联 `#68` / `#62`） | **Phase 47**（2026-11-16） | `GLGlyphAtlas` 多页（`kDefaultMaxPages=8`）与双路径淘汰 + `GLRenderer` `BindTexture` 脱耦防错与 `DrawImage` 128-bit LRU（`128` 项 / `32 MiB`，单图 `> 2 MiB` 旁路）+ `CaptureBackbufferRGBA` / `HiddenGLWindow`；6 文件 Batch 0→1→2，`622→631`，MinGW/Clang 验证。 |
+| **96** | **GL 后端能力与观感对齐收尾（跨屏 DPI / `Descent` · HKCU 字体与多字体回退 · 雾面衬底 · 超大线/弧直传 · `floor` 量化统一 · 内嵌点阵解码）** | 跨后端对齐（关闭 `#75` ①） | **2026-11-26** | `FontEngine` 补 `Dpi()`/`Descent()`/`ResolveGlyph()` 回退链与 `FT_PIXEL_MODE_MONO` 1bpp 点阵解码；`FreeTypeTextMeasurer` 实时同步窗口 DPI 并覆写 `Descent()`；`Win32FontSource` 支持 `HKCU` 用户字体与系统回退表；`GLRenderer` 接入 `SetBackdropSurface`（含 `PFD_SUPPORT_COMPOSITION` / `glBlendFuncSeparate`）、`DrawCoverageGridDirect`（突破 1024 图集上限）、`PushClip`/`DrawFocusRect`/`DrawRoundedRect` 统一 `QuantizeEdge`、`LineSlot` 补原点键与长文本裁剪剔除；四构建链 `651/651` 全绿并通过 `ModelProbe --gl` 实机目视对照。 |
+| **80** | **动画驱动连续几何变化与布局管线无接缝**（`CollapsiblePanel` 基准抹零防护 + 父布局 0 帧滞后重排 + 中途 Toggle 基准保护） | 体验缺陷（依赖 #79） | **2026-11-26** | `Widget` 增受保护只读查询 `IsInLayoutArrange()` / `HasParentLayout()`；`CollapsiblePanel` 区分布局期跨轴 `SetSize` 与外部基准定义、防 `fillCrossAxis` 抹零 `m_expandedRect`、父挂 Layout 时交由父布局定位于帧首 `SettleLayoutIfDirty` 0 帧滞后重排，并加 `m_animating` 防中途 Toggle 污染展开基准（651→653）。 |
 
 ### 🔲 待做（未闭环 / 已立项排期 —— 按顺位）
 
 | # | 项 | 类型 | 顺位 / 状态 | 备注 |
 |---|---|---|---|---|
-| **80** | **动画驱动连续几何变化与布局管线无接缝**——`CollapsiblePanel::ApplyGeometry` 与 `AnimationManager::onValue` 不置脏父布局（含抹零雷区与每帧重排预算） | 体验缺陷（依赖已解除的 #79） | **③**（待排期） | 需解决动画期间 60fps 脏子树重排帧预算与同步/滞后 1 帧判据，顺带评估 #32 平滑滚动与 `CollapsiblePanel` 基值抹零。 |
 | **82** | **`Home`/`End` 改「视觉行首 / 行尾」+ `Ctrl+Home`/`Ctrl+End` 承担全文首尾** | 缺失能力（Phase 38 `D38-H ⓐ` 挂账） | **④**（低顺位） | `KeyDownEvent::IsCtrlDown()` 与 `OnKeyDown` Ctrl 分支已就绪；`Shift+Home/End` 需同步重定义。**重启条件** = 首个需要行级键盘导航的真实消费者出现。 |
 | **90** | **`SpanStyle::background`（行内 code 底色块）** | 能力缺口（`REQ-21`） | **登记待拍板** | `SpanStyle` 缺背景色字段；复用现有 `DrawRect` 即可。立项前置须拍板：**底色与选区高亮叠加顺序**（`TextBox.cpp:1533`）及是否并入「选区高亮按 run 推进」伴生缺口。 |
 
@@ -184,10 +185,12 @@
 | **68** | **代码审计余量项**（`M2/M19/M24/L3/L5/L12/L13` 共 **7 项**未修 + GL 目视项） | 审计逐条记账（见 `framework-implementation-audit.md`） | 按需随手 / 等消费者 | 批十/十一与前序阶段已收口 `M1/M5/M6/M7/M9/M10/M12/M13/M14/M16/M18/M20/M21/M22/M23` 及 `L1/L2/L4/L6/L7/L9/L11/L14`；`L8` 刻意保留原契约；GL 侧 `M13/M16/L14` 与 `#62` 接线人工目视项可随 Phase 47 自动化像素验证逐步转机测。 |
 | **73** | **Win32 消息面缺口群（15 项打包）** | 能力缺口记账 | 不立项 | 含 `WM_ACTIVATE`、中/右键双击、键盘 repeat/扩展键、滚轮精细刻度/横向滚轮等（`KeyCode.h:8` 多媒体键注释已于 2026-10-25 订正）。**重启条件**：逐项按真实消费者需求拆出立项。 |
 | **74** | **API / 控件面缺口群（打包）** | 能力缺口记账 | 不立项 | 含 z-order 运行期调整、显示器枚举/工作区 API、模态/最大化事件与多窗口生命周期外延（`PlatformWindow.h` 注释已于 2026-10-25 改指 `SetBounds`）。**重启条件**：逐项按真实消费者需求拆出立项。 |
-| **75** | **渲染 / GDI 资源残留群（打包）** | 渲染残留记账 | 按家族归属 | ① GL `PushClip` `lround` vs GDI `floor` 分叉；② `DrawLine` 独立路径边界；③ ~~`GLGlyphAtlas` 满图集圆弧丢失~~（✅ **Phase 47 / #95 已关闭**）；④ 半透明雾面限制同 `#56`。 |
+| **75** | **渲染 / GDI 资源残留群（打包）** | 渲染残留记账 | 按家族归属 | ① ~~GL `PushClip` `lround` vs GDI `floor` 分叉~~（✅ **#96 已关闭**）；② `DrawLine` 独立路径边界；③ ~~`GLGlyphAtlas` 满图集圆弧丢失~~（✅ **Phase 47 / #95 已关闭**）；④ 半透明雾面限制同 `#56`。 |
 
 ## 8. 修订记录
 
+- v2.123（2026-11-26）**#80（动画驱动连续几何变化与布局管线无接缝）实施并由「🔲 待做」迁入「✅ 已完成」（用例 `651 → 653`，公共头 `102` 不变）**：`Widget` 增 `protected` 只读查询 `IsInLayoutArrange()` / `HasParentLayout()`；`CollapsiblePanel` 修复 `VerticalLayout`/`HorizontalLayout` `fillCrossAxis` 抹零展开基准与中途 Toggle 污染基准缺陷，父挂 Layout 时由 `Widget::SetSize` 置脏根布局并在帧首 `SettleLayoutIfDirty` 实现 0 帧滞后同步重排（新增 `FillCrossAxisDoesNotWipeBasis` 与 `AnimationDrivesParentLayoutZeroLag` 2 条测试）。
+- v2.122（2026-11-26）**#96（GL 后端与 GDI 后端对齐收尾）实施并收口（用例 `646 → 651`，公共头 `102` 不变，关闭 `#75` ①）**：① `FontEngine` + `FreeTypeTextMeasurer` 补 `Dpi()`/`Descent()` 与跨屏实时 DPI 同步；② `Win32FontSource` 支持 `HKCU` 用户级字体与绝对路径解析，并经 `FontSource::FallbackFontFiles` + `FontEngine::ResolveGlyph` 落地 CJK/符号多字体回退链；③ `GLRenderer` 接入 `SetBackdropSurface`（`PFD_SUPPORT_COMPOSITION` + `glBlendFuncSeparate`）、`DrawCoverageGridDirect`（超大线/弧突破 1024 上限）、`PushClip`/`DrawFocusRect`/`DrawRoundedRect` 统一 `QuantizeEdge`（`floor`）、`LineSlot` 补 `originX/originY` 与 `DrawText` 裁剪剔除；④ `FontEngine` 补齐 `FT_PIXEL_MODE_MONO` 1bpp 内嵌点阵解码对齐 GDI 小字号宋体清晰度；⑤ `ModelProbe` 增 `--acrylic` 目视开关，四构建链 `651/651` 通过且实机对照确认。
 - v2.121（2026-11-16）**Phase 47（#95 GL 后端渲染缓存与自动化渲染验证）Batch 0/1/2 全部实施并由「🔄 待做」迁入「✅ 已完成」（用例 `622 → 631`，公共头 `102` 不变，关闭 `#75` ③）**：6 文件落地（`GLGlyphAtlas` 多页与双路径淘汰、`GLRenderer` `BindTexture` 脱耦防错与 `DrawImage` 128-bit LRU/`2 MiB` 旁路、`CaptureBackbufferRGBA`、`HiddenGLWindow`），MinGW 与 Clang 零警告构建且 631 用例实测验证（0 WGL 守卫触发，除 4 项沙盒隔离 `ChildProcess`/`DesktopLayer` 外全数通过）。
 - v2.120（2026-11-16）**Phase 47（#95）详设 `v1.0 → v1.1` 吸收复审 `3×P1+5×P2` 并放行实施**：补 `<compare>`、`DrawImage` 命中改走 `BindTexture`、`Upload` 0 句柄 `Warning`+早退、`EvictImageCacheFor` LRU 规约与 `UsedPixels()` 语义，启动 Batch 0→1→2 实施。
 - v2.119（2026-11-16）**Phase 47（#95）初设 `v1.2 → v1.3` 通过放行，并落盘详细设计 `v1.0`（`docs/dev/phase47-gl-cache-and-verification-detailed-design.md`）**：① 初设补钉 `IsSlotAlive` `slot.texture == p.texture` 句柄一致校验与 `GetOrCreate` 命中 `TouchSlot`、`Initialize`/`AllocatePaged` 共用 `EnsurePageTexture`；② 详设给出 6 文件逐成员/逐方法规约（含 `Upload` 切纹理前保守置 `m_boundTexture=0` 防脱耦）与 Batch 0→1→2（`622 → 631`），`docs/` 追踪 `220 → 226`。

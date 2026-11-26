@@ -45,6 +45,9 @@ public:
 	/// @brief 枚举系统已安装字体文件 ANSI 路径列表（供 `FontEngine` 惰性扫表——Phase 46 D46-5 ⓒ）
 	std::vector<std::string> EnumerateInstalledFiles() const override;
 
+	/// @brief 缺字形回退字体文件列表（按优先级：CJK → 符号 → 通用拉丁）
+	std::vector<std::string> FallbackFontFiles() const override;
+
 	/// @brief 默认字体文件路径（空 family 时用）
 	/// @details 按**优先级列表**取第一个存在的（抗系统差异）——
 	///          `msyh.ttc`（微软雅黑，含 CJK）→ `simsun.ttc`（宋体）→ `segoeui.ttf` → `arial.ttf`。

@@ -51,6 +51,8 @@ void CollapsiblePanel::SetExpanded(bool expanded){
 		if (window == nullptr){
 
 			// 无窗口降级：瞬时展开（测试可测性——不依赖 AnimationManager/平台）
+			m_animating = false;
+
 			ApplyGeometry(AxisTarget());
 
 			Invalidate();
@@ -58,6 +60,8 @@ void CollapsiblePanel::SetExpanded(bool expanded){
 			return;
 
 		}
+
+		m_animating = true;
 
 		window->GetAnimationManager().Start(
 			m_sizeToken,
@@ -67,14 +71,16 @@ void CollapsiblePanel::SetExpanded(bool expanded){
 			Easing::EaseOut,
 			[this](float s){
 				ApplyGeometry(s);   // onValue 内不显式 Invalidate——manager Tick 聚合（d4 契约）
+			},
+			[this]{
+				m_animating = false;
 			});
 
 	}
 	else{
 
-		// 展开基准记忆：仅「展开态 → 折叠」跃迁点记录（详细设计冻结点 2——
-		// 动画中反复 Toggle 不会用中间尺寸污染基准）
-		if (m_expanded){
+		// 展开基准记忆：仅「静息展开态 → 折叠」跃迁点记录（#80：动画中途反复 Toggle 不得用中间尺寸污染基准）
+		if (m_expanded && !m_animating){
 
 			m_expandedRect = GetGeometry();
 
@@ -88,6 +94,8 @@ void CollapsiblePanel::SetExpanded(bool expanded){
 		if (window == nullptr){
 
 			// 无窗口降级：瞬时折叠
+			m_animating = false;
+
 			ApplyGeometry(0.0f);
 
 			SetContentVisible(false);
@@ -97,6 +105,8 @@ void CollapsiblePanel::SetExpanded(bool expanded){
 			return;
 
 		}
+
+		m_animating = true;
 
 		window->GetAnimationManager().Start(
 			m_sizeToken,
@@ -108,6 +118,8 @@ void CollapsiblePanel::SetExpanded(bool expanded){
 				ApplyGeometry(s);
 			},
 			[this]{
+				m_animating = false;
+
 				// 折叠动画结束后才隐藏内容——动画期间尺寸渐缩、父 Clip 天然裁切（视觉自然）
 				SetContentVisible(false);
 
@@ -154,22 +166,49 @@ void CollapsiblePanel::Toggle(){
 
 void CollapsiblePanel::SetSize(int w, int h){
 
+	const bool vertical = (m_direction == ExpandDirection::Down || m_direction == ExpandDirection::Up);
+
+	// ★ #80：布局结算期（如 VerticalLayout/HorizontalLayout 的 fillCrossAxis）写回的 SetSize
+	//   在收起态或动画中途传入的是当前呈现动画轴（0 或中间值 s），不得抹零/污染 m_expandedRect 的动画轴基准，
+	//   仅同步非动画轴（跨轴）尺寸。
+	if (IsInLayoutArrange()){
+		if (!m_expanded){
+			if (vertical){
+				m_expandedRect.width = static_cast<float>(w);
+			}
+			else{
+				m_expandedRect.height = static_cast<float>(h);
+			}
+			const int curW = vertical ? w : 0;
+			const int curH = vertical ? 0 : h;
+			Panel::SetSize(curW, curH);
+			if (m_content){
+				m_content->SetSize(curW, curH);
+			}
+			return;
+		}
+		if (m_animating){
+			if (vertical){
+				m_expandedRect.width = static_cast<float>(w);
+			}
+			else{
+				m_expandedRect.height = static_cast<float>(h);
+			}
+			const int curW = vertical ? w : GetWidth();
+			const int curH = vertical ? GetHeight() : h;
+			Panel::SetSize(curW, curH);
+			if (m_content){
+				m_content->SetSize(curW, curH);
+			}
+			return;
+		}
+	}
+
 	if (!m_expanded){
-		// ★ Phase 41 雷区预警（**不修**——属 #80）：本分支把传入的 (w,h) 写进 m_expandedRect
-		//   作为「展开基准」，而此时呈现几何往往还是 0；`VerticalLayout.cpp:96` 的 fillCrossAxis
-		//   分支会调 `child->SetSize(cross, child->GetHeight())` ⇒ 收起态 GetHeight()==0
-		//   ⇒ **基准高被抹成 0 ⇒ 此后永远展不开**。当前无实例（examples 均在无 Layout 容器里），
-		//   修属 #80（动画驱动的连续几何）。
-		// 收起态语义（2026-08-30 v1.2，phase9.6-panel-container-semantics v1.1 硬契约）：
-		// SetSize 定义「展开基准」，实际呈现保持收缩——非动画轴保持给出值、动画轴呈现 0
-		// （Down/Up→宽=w 高=0；Left/Right→高=h 宽=0）。位置取当前 GetX()/GetY()，
-		// 故初始化顺序约定：SetExpandDirection → SetPosition → SetSize。
+		// 收起态外部 SetSize 语义（phase9.6-panel-container-semantics v1.1 硬契约）：
+		// 定义「展开基准」，实际呈现保持收缩——非动画轴保持给出值、动画轴呈现 0。
 		m_expandedRect = Rect{static_cast<float>(GetX()), static_cast<float>(GetY()), static_cast<float>(w), static_cast<float>(h)};
 
-		// ★ 审计 M7 修复：锚定边从**刚定义的展开基准**取（不是从当前呈现几何取）。
-		//   此刻呈现还是「未 SetSize 前」的状态（GetWidth/GetHeight 多为 0），
-		//   而锚定边的语义是「展开基准的那条边」——对 Up 就是 `y + h`（h = 展开高）。
-		//   ⚠️ 顺序不可换：ApplyGeometry(0) 会改写位置，之后取就取到被污染的值。
 		CacheAnchorFromBasis();
 
 		ApplyGeometry(0.0f);
@@ -178,6 +217,9 @@ void CollapsiblePanel::SetSize(int w, int h){
 	}
 
 	// 展开态改尺寸 = 重定展开基准（冻结点 2）：基准与锚定边同时更新
+	m_expandedRect.width = static_cast<float>(w);
+	m_expandedRect.height = static_cast<float>(h);
+
 	Panel::SetSize(w, h);
 
 	if (m_content){
@@ -186,8 +228,6 @@ void CollapsiblePanel::SetSize(int w, int h){
 
 	}
 
-	// ★ 审计 M7：展开态 SetSize 后位置未变 ⇒ 锚定边直接从当前几何取即可
-	//   （此时 GetWidth/GetHeight 已是新尺寸，与 m_expandedRect 一致）
 	CacheAnchorFromCurrent();
 
 }
@@ -307,28 +347,31 @@ void CollapsiblePanel::ApplyGeometry(float s){
 
 	const int cx = m_anchorX;
 	const int cy = m_anchorY;
+	const bool parentManagesPosition = HasParentLayout();
 
 	// 2026-08-30 v1.2：SetSize 直调 Panel::SetSize + 容器同步（不走 override 虚分派）——
-	// 否则收起态 SetSize override 会以 (w,0) 重定义 m_expandedRect（递归 + 基准污染）
+	// 否则收起态 SetSize override 会以 (w,0) 重定义 m_expandedRect（递归 + 基准污染）。
+	// ★ #80：若父节点挂了 Layout，则位置归父 Layout 管（避免多面板同动画时用陈旧锚点回弹位置），
+	//   此处仅更新尺寸，经 Widget::SetSize 自动置脏根布局并在帧首 SettleLayoutIfDirty 同步重排。
 	switch (m_direction){
 
 	case ExpandDirection::Down:   // top 锚定，位置不动
-		SetPosition(cx, cy);
+		if (!parentManagesPosition) SetPosition(cx, cy);
 		Panel::SetSize(static_cast<int>(w0), static_cast<int>(s));
 		break;
 
 	case ExpandDirection::Up:     // bottom 锚定：y = 锚定底边 − s
-		SetPosition(cx, cy - static_cast<int>(s));
+		if (!parentManagesPosition) SetPosition(cx, cy - static_cast<int>(s));
 		Panel::SetSize(static_cast<int>(w0), static_cast<int>(s));
 		break;
 
 	case ExpandDirection::Right:  // left 锚定，位置不动
-		SetPosition(cx, cy);
+		if (!parentManagesPosition) SetPosition(cx, cy);
 		Panel::SetSize(static_cast<int>(s), static_cast<int>(h0));
 		break;
 
 	case ExpandDirection::Left:   // right 锚定：x = 锚定右边 − s
-		SetPosition(cx - static_cast<int>(s), cy);
+		if (!parentManagesPosition) SetPosition(cx - static_cast<int>(s), cy);
 		Panel::SetSize(static_cast<int>(s), static_cast<int>(h0));
 		break;
 

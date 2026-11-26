@@ -56,6 +56,7 @@ public:
 	GLRenderer& operator=(const GLRenderer&) = delete;
 
 	void Initialize(const PlatformRenderContext& context) override;
+	void SetBackdropSurface(BackdropMode actual, std::uint32_t clearABGR) override;
 
 	void BeginFrame(const Color& background) override;
 	void DrawRect(const Rect& rect, const Color& color) override;
@@ -119,6 +120,8 @@ private:
 	};
 
 	void BindTexture(unsigned int tex);
+	void RestoreDefaultBlendFunc() const;
+	bool DrawCoverageGridDirect(const LineCoverageGrid& grid, const Color& color);
 	void ClearImageCache();
 	void EvictImageCacheFor(std::size_t incomingBytes);
 
@@ -175,11 +178,16 @@ private:
 	std::vector<RECT> m_clipStack;
 	CornerMaskCache m_cornerMasks;              ///< 覆盖度掩码缓存（键 = effective 整数半径）
 	std::map<int, GlyphSlot> m_cornerSlots;     ///< 半径 → 图集槽位
-	std::map<std::tuple<int, int, int, int, int, int, int>, GlyphSlot> m_lineSlots;  ///< 线段几何 → 槽位
+	std::map<std::tuple<int, int, int, int, int, int, int, int, int>, GlyphSlot> m_lineSlots;  ///< 线段几何+原点 → 槽位（与 ArcSlot 同含 originX/originY 防边界 1px 漂移）
 	std::map<std::tuple<int, int, int, int, int, int, int, int, int, int, int>, GlyphSlot> m_arcSlots;  ///< 弧几何+角度+原点 → 槽位（★ 11 元键，见 `ArcSlot`）
 
 	std::size_t m_pendingAtlasMaxPages = GLGlyphAtlas::kDefaultMaxPages;
 	GLuint m_boundTexture = 0;
+	int m_maxTextureSize = GLGlyphAtlas::kSize;
+	BackdropMode m_backdropActual = BackdropMode::None;
+	std::uint32_t m_backdropClearABGR = 0;
+	using BlendFuncSeparateFn = void (APIENTRY*)(GLenum, GLenum, GLenum, GLenum);
+	BlendFuncSeparateFn m_blendFuncSeparate = nullptr;
 
 	std::map<ImageCacheKey, CachedImageEntry> m_imageCache;
 	std::size_t m_imageCacheBytes = 0;

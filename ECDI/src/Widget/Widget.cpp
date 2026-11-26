@@ -775,6 +775,20 @@ bool Widget::NeedsLayout() const noexcept{
 
 }
 
+bool Widget::IsInLayoutArrange() const noexcept{
+
+	const Widget* root = this;
+
+	while (root->m_parent){
+
+		root = root->m_parent;
+
+	}
+
+	return root->m_arrangeDepth > 0;
+
+}
+
 bool Widget::HasFocus() const noexcept{
 
 	const Widget* root = this;

@@ -238,6 +238,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
 	bool fileDrop = true;      // Phase 14 A7：文件拖入（--no-drop 关闭）
 	bool stayAlive = false;    // Phase 14 A4 模式 A：最后窗口关闭时不退出
 	bool hideOnClose = false;  // Phase 14 A4 模式 B：关闭 = 隐藏到托盘
+	bool acrylicBackdrop = false;  // 实机目视验收：启用 Acrylic 雾面衬底（--acrylic）
 	int captionHeight = ECDI::CaptionBar::kDefaultHeight;   // D7：行为区与实体区建议同值
 	int resizeInset = 8;
 	ECDI::WindowLayer layer = ECDI::WindowLayer::Normal;
@@ -275,6 +276,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
 				stayAlive = true;
 			} else if (tok == L"--hide-on-close"){
 				hideOnClose = true;
+			} else if (tok == L"--acrylic"){
+				acrylicBackdrop = true;
 			}
 		}
 	}
@@ -308,7 +311,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
 
 	auto page = std::make_unique<ECDI::Demo::ModelProbePage>();   // 默认 ChildProcess::Create()——真实 probe.exe 管道
 	page->SetStretch(1);   // 9.7：主轴(height)+跨轴(width) 均随窗口
-	page->SetStyle(ECDI::PanelStyleOverride{ .background = ECDI::Demo::Palette::PageBackground() });   // #0f1115 内容区底（单一来源：ModelProbe.h）
+	page->SetStyle(ECDI::PanelStyleOverride{
+		.background = acrylicBackdrop
+			? ECDI::Color{ 0.06f, 0.07f, 0.09f, 0.45f }
+			: ECDI::Demo::Palette::PageBackground()
+	});   // #0f1115 内容区底（--acrylic 时半透明以透出雾面衬底）
 
 	application.SetProbePage(page.get());
 	application.SetWindow(&win);         // Phase 14 A7：托盘菜单的运行期窗口操作入口
@@ -346,6 +353,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR lpCmdLin
 	//   ③ 露底色从来不是需求——见 `docs/dev/phase18.1-child-inset-requirements.md` §9.1）。
 	//   想让它显形（确认留白真的生效）：改 `ModelProbe.h` 里那**一个值**即可。
 	win.SetBackgroundColor(ECDI::Demo::Palette::WindowBackground());
+	if (acrylicBackdrop){
+		win.SetWindowBackdrop(ECDI::BackdropMode::Acrylic, ECDI::Color{ 0.10f, 0.12f, 0.16f, 0.65f });
+	}
 
 	// ── Phase 14 A7：托盘图标（应用级能力——与窗口无关；图标资源 ID 默认 102 = ModelProbe.rc 的 IDI_APP）──
 	if (trayIcon){

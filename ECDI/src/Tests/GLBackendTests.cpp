@@ -834,6 +834,180 @@ void Test47WglAuditContractPixelRegressions()
     ExpectPixelNear(fb, fw, 50, 130, 0, 255, 255, 4);
 }
 
+void TestGLBackdropSurfaceClearAndBlend()
+{
+    ECDI::Test::HiddenGLWindow win(L"ECDI_GL_Backdrop", 120, 100);
+    EXPECT_TRUE(win.Hwnd() != nullptr);
+
+    auto engine = std::make_shared<FontEngine>();
+    engine->SetFontSource(std::make_unique<Win32FontSource>());
+    GLRenderer renderer(engine);
+    renderer.Initialize(Win32RenderContext(win.Hwnd()));
+    if (!renderer.IsReady())
+    {
+        Logger::Log(LogLevel::Warning,
+                    L"[GL Backdrop guard] WGL initialization unavailable; skipping pixel assertions");
+        return;
+    }
+
+    auto readPixel = [](const std::vector<std::uint8_t>& fb, int fw, int x, int y,
+                        std::uint8_t& r, std::uint8_t& g, std::uint8_t& b, std::uint8_t& a) {
+        const std::size_t idx = (static_cast<std::size_t>(y) * static_cast<std::size_t>(fw)
+                               + static_cast<std::size_t>(x)) * 4u;
+        r = fb[idx + 0];
+        g = fb[idx + 1];
+        b = fb[idx + 2];
+        a = fb[idx + 3];
+    };
+
+    // ① Acrylic 衬底：清屏为 tint RGB(56,47,43) + A=0，实心矩形 A=255
+    const std::uint32_t tintABGR = 0x00382F2Bu;
+    renderer.SetBackdropSurface(BackdropMode::Acrylic, tintABGR);
+    renderer.BeginFrame(Color::White());
+    renderer.DrawRect(Rect{ 10.0f, 10.0f, 30.0f, 30.0f }, Color::Red());
+    renderer.DrawRect(Rect{ 60.0f, 10.0f, 30.0f, 30.0f }, Color{ 0.0f, 1.0f, 0.0f, 0.5f });
+    std::vector<std::uint8_t> fb;
+    int fw = 0, fh = 0;
+    EXPECT_TRUE(renderer.CaptureBackbufferRGBA(fw, fh, fb));
+    renderer.EndFrame();
+
+    std::uint8_t r = 0, g = 0, b = 0, a = 0;
+    readPixel(fb, fw, 5, 5, r, g, b, a);
+    EXPECT_TRUE(std::abs(static_cast<int>(r) - 56) <= 2);
+    EXPECT_TRUE(std::abs(static_cast<int>(g) - 47) <= 2);
+    EXPECT_TRUE(std::abs(static_cast<int>(b) - 43) <= 2);
+    EXPECT_TRUE(a <= 2);
+
+    readPixel(fb, fw, 25, 25, r, g, b, a);
+    EXPECT_TRUE(r >= 253 && g <= 2 && b <= 2 && a >= 253);
+
+    readPixel(fb, fw, 75, 25, r, g, b, a);
+    EXPECT_TRUE(a >= 60 && a <= 140);   // 半透明矩形保留 alpha（含 glBlendFuncSeparate ≈128）
+
+    // ② Degraded 衬底：清屏为预乘白 0.8 (204,204,204,204)
+    renderer.SetBackdropSurface(BackdropMode::Degraded, 0xCCCCCCCCu);
+    renderer.BeginFrame(Color::Black());
+    EXPECT_TRUE(renderer.CaptureBackbufferRGBA(fw, fh, fb));
+    renderer.EndFrame();
+    readPixel(fb, fw, 5, 5, r, g, b, a);
+    EXPECT_TRUE(std::abs(static_cast<int>(r) - 204) <= 2);
+    EXPECT_TRUE(std::abs(static_cast<int>(g) - 204) <= 2);
+    EXPECT_TRUE(std::abs(static_cast<int>(b) - 204) <= 2);
+    EXPECT_TRUE(std::abs(static_cast<int>(a) - 204) <= 2);
+
+    // ③ 切回 None：清屏恢复背景色绿 + A=255，无残留
+    renderer.SetBackdropSurface(BackdropMode::None, 0);
+    renderer.BeginFrame(Color::Green());
+    EXPECT_TRUE(renderer.CaptureBackbufferRGBA(fw, fh, fb));
+    renderer.EndFrame();
+    readPixel(fb, fw, 5, 5, r, g, b, a);
+    EXPECT_TRUE(r <= 2 && g >= 253 && b <= 2 && a >= 253);
+}
+
+void TestGLOversizedLineAndArcDirectRender()
+{
+    ECDI::Test::HiddenGLWindow win(L"ECDI_GL_Oversized", 200, 160);
+    EXPECT_TRUE(win.Hwnd() != nullptr);
+
+    auto engine = std::make_shared<FontEngine>();
+    engine->SetFontSource(std::make_unique<Win32FontSource>());
+    GLRenderer renderer(engine);
+    renderer.Initialize(Win32RenderContext(win.Hwnd()));
+    if (!renderer.IsReady())
+    {
+        Logger::Log(LogLevel::Warning,
+                    L"[GL Oversized guard] WGL initialization unavailable; skipping pixel assertions");
+        return;
+    }
+
+    renderer.BeginFrame(Color::Black());
+    // ① 宽度 > 1024px 的超长线段（bbox 宽 ≈1208 > GLGlyphAtlas::kSize），经过视口 (100, 30)
+    renderer.DrawLine(Point{ -500.0f, 30.0f }, Point{ 700.0f, 30.0f }, 4.0f, Color{ 0.0f, 1.0f, 1.0f, 1.0f });
+    // ② 宽高均 > 1024px 的大半径整圆弧（bbox ≈1070x1070 < kMaxArcPixels），顶部弧经过视口 (100, 100)
+    renderer.DrawArc(Point{ 100.0f, 630.0f }, 530.0f, 0.0f, 360.0f, 6.0f, Color{ 1.0f, 1.0f, 0.0f, 1.0f });
+
+    std::vector<std::uint8_t> fb;
+    int fw = 0, fh = 0;
+    EXPECT_TRUE(renderer.CaptureBackbufferRGBA(fw, fh, fb));
+    renderer.EndFrame();
+
+    // 超长线中心像素为青色，背景保持黑色
+    ExpectPixelNear(fb, fw, 100, 30, 0, 255, 255, 4);
+    ExpectPixelNear(fb, fw, 100, 10, 0, 0, 0, 2);
+
+    // 超大圆弧顶部中心像素为黄色（修前因超 1024 图集上限直接跳过，读回全黑）
+    ExpectPixelNear(fb, fw, 100, 100, 255, 255, 0, 4);
+    ExpectPixelNear(fb, fw, 100, 70, 0, 0, 0, 2);
+}
+
+void TestGLQuantizeFloorAndTextClipCulling()
+{
+    ECDI::Test::HiddenGLWindow win(L"ECDI_GL_QuantizeClip", 160, 120);
+    EXPECT_TRUE(win.Hwnd() != nullptr);
+
+    auto engine = std::make_shared<FontEngine>();
+    engine->SetFontSource(std::make_unique<Win32FontSource>());
+    GLRenderer renderer(engine);
+    renderer.Initialize(Win32RenderContext(win.Hwnd()));
+    if (!renderer.IsReady())
+    {
+        Logger::Log(LogLevel::Warning,
+                    L"[GL QuantizeClip guard] WGL initialization unavailable; skipping pixel assertions");
+        return;
+    }
+
+    // 构造 80 个互异汉字用于验证裁剪早停（不上传屏幕外字形到图集）
+    std::string longCjk;
+    for (int i = 0; i < 80; ++i)
+    {
+        const std::uint32_t cp = 0x4E00u + static_cast<std::uint32_t>(i);
+        longCjk.push_back(static_cast<char>(0xE0u | ((cp >> 12) & 0x0Fu)));
+        longCjk.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+        longCjk.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+    }
+    const Font font{ 16.0f, "Microsoft YaHei", 400, false };
+
+    renderer.BeginFrame(Color::Black());
+
+    // ① PushClip 统一走 floor（闭合 #75 ①）：[10.7, 31.3) → [10, 31)（旧 lround 会得到 [11, 31)）
+    renderer.PushClip(Rect{ 10.7f, 10.7f, 20.6f, 20.6f });
+    renderer.DrawRect(Rect{ 0.0f, 0.0f, 50.0f, 50.0f }, Color::Red());
+    renderer.PopClip();
+
+    // ② DrawRoundedRect 统一走 floor 边差：[50.7, 71.3) → 宽 21px [50, 71)（旧截断宽 20 会缺 x=70）
+    renderer.DrawRoundedRect(Rect{ 50.7f, 10.7f, 20.6f, 20.6f }, 4.0f, Color::Green());
+
+    // ③ 垂直完全不可见长文本：零图集 miss
+    const std::size_t missBeforeVert = renderer.AtlasMissCount();
+    renderer.PushClip(Rect{ 10.0f, 50.0f, 100.0f, 30.0f });
+    renderer.DrawText(Point{ 10.0f, 95.0f }, longCjk, Color::White(), font);
+    renderer.PopClip();
+    EXPECT_EQ(renderer.AtlasMissCount(), missBeforeVert);
+
+    // ④ 水平窄裁剪框（宽 30px）：仅少量可见字形入图集，其余提前终止
+    const std::size_t missBeforeHoriz = renderer.AtlasMissCount();
+    renderer.PushClip(Rect{ 10.0f, 50.0f, 30.0f, 30.0f });
+    renderer.DrawText(Point{ 10.0f, 52.0f }, longCjk, Color::White(), font);
+    renderer.PopClip();
+    const std::size_t horizMissDelta = renderer.AtlasMissCount() - missBeforeHoriz;
+    EXPECT_TRUE(horizMissDelta >= 1 && horizMissDelta <= 6);
+
+    std::vector<std::uint8_t> fb;
+    int fw = 0, fh = 0;
+    EXPECT_TRUE(renderer.CaptureBackbufferRGBA(fw, fh, fb));
+    renderer.EndFrame();
+
+    // 校验 ①：x=10 在 floor 裁剪内为红，x=9 / x=31 在裁剪外为黑
+    ExpectPixelNear(fb, fw, 9,  20, 0, 0, 0, 2);
+    ExpectPixelNear(fb, fw, 10, 20, 255, 0, 0, 2);
+    ExpectPixelNear(fb, fw, 30, 20, 255, 0, 0, 2);
+    ExpectPixelNear(fb, fw, 31, 20, 0, 0, 0, 2);
+
+    // 校验 ②：圆角矩形右边界 x=70 为绿、x=71 为黑
+    ExpectPixelNear(fb, fw, 70, 20, 0, 255, 0, 2);
+    ExpectPixelNear(fb, fw, 71, 20, 0, 0, 0, 2);
+}
+
 void ECDI::Test::RegisterGLBackendTests()
 {
     GetTestRegistry().Add("GLBackend.AtlasShelfAllocation", &Test26AtlasShelfAllocation);      // T26-7
@@ -851,4 +1025,7 @@ void ECDI::Test::RegisterGLBackendTests()
     GetTestRegistry().Add("GLBackend.WglPixelEvictionAndSlotReconstruction", &Test47WglPixelEvictionAndSlotReconstruction);
     GetTestRegistry().Add("GLBackend.WglChineseBoldObliquePixels",         &Test47WglChineseBoldObliquePixels);
     GetTestRegistry().Add("GLBackend.WglAuditContractPixelRegressions",      &Test47WglAuditContractPixelRegressions);
+    GetTestRegistry().Add("GLBackend.BackdropSurfaceClearAndBlend",          &TestGLBackdropSurfaceClearAndBlend);
+    GetTestRegistry().Add("GLBackend.OversizedLineAndArcDirectRender",       &TestGLOversizedLineAndArcDirectRender);
+    GetTestRegistry().Add("GLBackend.QuantizeFloorAndTextClipCulling",       &TestGLQuantizeFloorAndTextClipCulling);
 }

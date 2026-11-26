@@ -88,6 +88,18 @@ std::string ReadNameId1En(FT_Face face)
 /// advance memo 缺字形哨兵（成功 advance = `advance.x >> 6`，量级远小于此 ⇒ 不会混淆）
 constexpr long kMissingAdvance = (std::numeric_limits<long>::min)();
 
+inline FT_Int32 GlyphLoadFlags(bool synthBold, bool synthItalic) noexcept
+{
+	// 常规字形允许使用字体自带内嵌点阵（如 SimSun 12~16px EBDT，与 GDI 观感与清晰度对齐）；
+	// 合成粗体 / 合成斜体需要矢量轮廓做 AdjustWeight / Oblique，故仅在合成时附加 FT_LOAD_NO_BITMAP
+	FT_Int32 flags = FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL;
+	if (synthBold || synthItalic)
+	{
+		flags |= FT_LOAD_NO_BITMAP;
+	}
+	return flags;
+}
+
 inline bool NeedSynthBold(std::uint16_t rawWeight, std::uint16_t reqWeight) noexcept
 {
 	return ClampWeight(reqWeight) >= 551 && rawWeight < 551;
@@ -179,6 +191,7 @@ struct FontEngine::Impl{
 	std::map<std::tuple<std::uint16_t, std::string, float, std::string, bool, int>, Size> measureCache;   ///< Phase 36 + Phase 45：键含 weight, italic  ///< 测量链：metrics
 	std::map<std::tuple<std::uint16_t, float, std::string, bool, int>, float> lineHeightCache;   ///< Phase 36 + Phase 45：键含 weight, italic
 	std::map<std::pair<FaceId, int>, float> ascentCache;                            ///< (faceId, px) → ascent(px)
+	std::map<std::pair<FaceId, int>, float> descentCache;                           ///< (faceId, px) → descent(px)
 	std::map<GlyphKey, long> advanceCache;                                          ///< Phase 28 批一：per-glyph advance memo（复用 GlyphKey——C28-2）
 	std::size_t advanceMemoMissCount = 0;                                           ///< 观测缝（T28-1 真命中断言）
 
@@ -193,9 +206,18 @@ struct FontEngine::Impl{
 	bool localizedIndexBuilt = false;
 	std::size_t localizedScanCount = 0;
 
+	/// ── 多字体回退链缓存（按 (clampedWeight, italic) 惰性加载回退 face 并缓存未命中码点映射） ──
+	std::map<std::pair<std::uint16_t, bool>, std::vector<FaceId>> fallbackFacesCache;
+	std::map<std::tuple<std::uint16_t, bool, char32_t>, FontEngine::ResolvedGlyph> fallbackGlyphCache;
+
 	void EnsureNameId1All(RawFaceEntry& entry);
 	void RecordLocalizedNames(FT_Face face, const std::string& path, int faceIndex);
 	void EnsureLocalizedIndex();
+	const std::vector<FaceId>& FallbackFaceIds(std::uint16_t reqWeight, bool reqItalic);
+	FontEngine::ResolvedGlyph ResolveFallbackGlyph(FT_Face primaryFace,
+	                                               std::uint16_t reqWeight,
+	                                               bool reqItalic,
+	                                               char32_t cp);
 
 	const BoundFaceEntry* BoundFaceOf(FaceId id) const noexcept
 	{
@@ -227,14 +249,35 @@ struct FontEngine::Impl{
 	/// @param cp   码点
 	/// @param out  该码点 advance（**物理像素**，`advance.x >> 6`）
 	/// @return false = 缺字形 / 加载失败 ⇒ `out` 不变（调用方跳过该码点——同 `continue` 语义）
-	bool AdvanceOf(FT_Face face, FaceId faceId, int px, char32_t cp, long& out)
+	bool AdvanceOf(FT_Face face, FaceId faceId, std::uint16_t reqWeight, bool reqItalic,
+	               int px, char32_t cp, long& out)
 	{
 		// ★ 与渲染链**同一 load flags**（含 FT_LOAD_NO_BITMAP）——内嵌点阵的 advance 与
 		//   矢量 advance 不同 ⇒ 测量/绘制异源会错位（选择/光标对不齐笔画）
-		const FT_UInt glyphIndex = FT_Get_Char_Index(face, static_cast<FT_ULong>(cp));
-		// ★ gid = 0（未映射）**永不入 memo**：未映射字符保持 `FT_Load_Char` 原路径
+		FT_UInt glyphIndex = FT_Get_Char_Index(face, static_cast<FT_ULong>(cp));
+		FaceId targetFaceId = faceId;
+		FT_Face targetFace = face;
+		bool usedFallback = false;
+
+		if (glyphIndex == 0)
+		{
+			const FontEngine::ResolvedGlyph fb = ResolveFallbackGlyph(face, reqWeight, reqItalic, cp);
+			if (fb.faceId != 0 && fb.glyphIndex != 0)
+			{
+				FT_Face fbFace = FaceOf(fb.faceId);
+				if (fbFace != nullptr)
+				{
+					targetFaceId = fb.faceId;
+					targetFace = fbFace;
+					glyphIndex = static_cast<FT_UInt>(fb.glyphIndex);
+					usedFallback = true;
+				}
+			}
+		}
+
+		// ★ gid = 0（主 face 与回退链均未映射）**永不入 memo**：保持 `FT_Load_Char` 原路径
 		//   （防把「缺字形」与「charmap 命中 .notdef」的病态 face 混淆——C28-1）
-		const GlyphKey key{ faceId, static_cast<std::uint32_t>(glyphIndex), px,
+		const GlyphKey key{ targetFaceId, static_cast<std::uint32_t>(glyphIndex), px,
 		                    static_cast<std::uint8_t>(HintingMode::Normal) };
 
 		if (glyphIndex != 0)
@@ -251,16 +294,20 @@ struct FontEngine::Impl{
 			}
 		}
 
-		const bool loaded =
-			FT_Load_Char(face, static_cast<FT_ULong>(cp),
-			             FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL | FT_LOAD_NO_BITMAP) == 0;
-		if (loaded)
+		if (usedFallback)
 		{
-			const BoundFaceEntry* bound = BoundFaceOf(faceId);
-			if (bound != nullptr)
-			{
-				ApplySynthesis(face->glyph, bound->synthBold, bound->synthItalic);
-			}
+			FT_Set_Pixel_Sizes(targetFace, 0, static_cast<FT_UInt>(px));
+		}
+
+		const BoundFaceEntry* bound = BoundFaceOf(targetFaceId);
+		const FT_Int32 loadFlags = GlyphLoadFlags(bound != nullptr && bound->synthBold,
+		                                          bound != nullptr && bound->synthItalic);
+		const bool loaded = (glyphIndex != 0)
+			? (FT_Load_Glyph(targetFace, glyphIndex, loadFlags) == 0)
+			: (FT_Load_Char(targetFace, static_cast<FT_ULong>(cp), loadFlags) == 0);
+		if (loaded && bound != nullptr)
+		{
+			ApplySynthesis(targetFace->glyph, bound->synthBold, bound->synthItalic);
 		}
 		if (glyphIndex != 0)
 		{
@@ -269,14 +316,14 @@ struct FontEngine::Impl{
 			{
 				advanceCache.clear();   // ★ 上限 ⇒ 清空（O(1)，防无界增长——O9 口径）
 			}
-			advanceCache.emplace(key, loaded ? static_cast<long>(face->glyph->advance.x >> 6)
+			advanceCache.emplace(key, loaded ? static_cast<long>(targetFace->glyph->advance.x >> 6)
 			                                 : kMissingAdvance);
 		}
 		if (!loaded)
 		{
 			return false;   // 缺字形 ⇒ 跳过（advance 不计）——与既有行为逐位一致
 		}
-		out = static_cast<long>(face->glyph->advance.x >> 6);
+		out = static_cast<long>(targetFace->glyph->advance.x >> 6);
 		return true;
 	}
 };
@@ -321,11 +368,18 @@ FontEngine::~FontEngine()
 void FontEngine::SetFontSource(std::unique_ptr<FontSource> source)
 {
 	m_impl->source = std::move(source);
+	m_impl->fallbackFacesCache.clear();
+	m_impl->fallbackGlyphCache.clear();
 }
 
 void FontEngine::SetDpi(int dpi)
 {
 	m_impl->dpi = (dpi > 0) ? dpi : 96;
+}
+
+int FontEngine::Dpi() const noexcept
+{
+	return (m_impl && m_impl->dpi > 0) ? m_impl->dpi : 96;
 }
 
 int FontEngine::PixelSize(const Font& font) const
@@ -485,6 +539,80 @@ void FontEngine::Impl::EnsureLocalizedIndex()
 			}
 		}
 	}
+}
+
+const std::vector<FaceId>& FontEngine::Impl::FallbackFaceIds(std::uint16_t reqWeight, bool reqItalic)
+{
+	const std::uint16_t clampedW = ClampWeight(reqWeight);
+	const auto key = std::make_pair(clampedW, reqItalic);
+	const auto cached = fallbackFacesCache.find(key);
+	if (cached != fallbackFacesCache.end())
+	{
+		return cached->second;
+	}
+
+	std::vector<FaceId> ids;
+	if (source && library)
+	{
+		const std::vector<std::string> files = source->FallbackFontFiles();
+		ids.reserve(files.size());
+		for (const std::string& path : files)
+		{
+			if (path.empty())
+			{
+				continue;
+			}
+			RawFaceEntry* raw = EnsureRawFace(path, 0);
+			if (raw == nullptr)
+			{
+				continue;
+			}
+			const FaceId id = BindFace(path, 0, *raw, clampedW, reqItalic);
+			if (id != 0 && std::find(ids.begin(), ids.end(), id) == ids.end())
+			{
+				ids.push_back(id);
+			}
+		}
+	}
+	return fallbackFacesCache.emplace(key, std::move(ids)).first->second;
+}
+
+FontEngine::ResolvedGlyph FontEngine::Impl::ResolveFallbackGlyph(FT_Face primaryFace,
+                                                                 std::uint16_t reqWeight,
+                                                                 bool reqItalic,
+                                                                 char32_t cp)
+{
+	const std::uint16_t clampedW = ClampWeight(reqWeight);
+	const auto key = std::make_tuple(clampedW, reqItalic, cp);
+	const auto cached = fallbackGlyphCache.find(key);
+	if (cached != fallbackGlyphCache.end())
+	{
+		return cached->second;
+	}
+
+	FontEngine::ResolvedGlyph found{};
+	const std::vector<FaceId>& fallbacks = FallbackFaceIds(clampedW, reqItalic);
+	for (const FaceId fbId : fallbacks)
+	{
+		FT_Face fbFace = FaceOf(fbId);
+		if (fbFace == nullptr || fbFace == primaryFace)
+		{
+			continue;
+		}
+		const FT_UInt fbGid = FT_Get_Char_Index(fbFace, static_cast<FT_ULong>(cp));
+		if (fbGid != 0)
+		{
+			found = FontEngine::ResolvedGlyph{ fbId, static_cast<std::uint32_t>(fbGid) };
+			break;
+		}
+	}
+
+	if (fallbackGlyphCache.size() >= kMaxGlyphCache)
+	{
+		fallbackGlyphCache.clear();
+	}
+	fallbackGlyphCache.emplace(key, found);
+	return found;
 }
 
 FaceId FontEngine::FaceIdFor(const std::string& family, std::uint16_t weight, bool italic)
@@ -685,6 +813,29 @@ std::uint32_t FontEngine::GlyphIndex(const Font& font, char32_t cp)
 	return static_cast<std::uint32_t>(FT_Get_Char_Index(face, static_cast<FT_ULong>(cp)));
 }
 
+FontEngine::ResolvedGlyph FontEngine::ResolveGlyph(const Font& font, char32_t cp)
+{
+	const FaceId primaryId = FaceIdFor(font.family, font.weight, font.italic);
+	FT_Face primaryFace = m_impl->FaceOf(primaryId);
+	if (primaryFace == nullptr)
+	{
+		return ResolvedGlyph{};
+	}
+
+	const FT_UInt gid = FT_Get_Char_Index(primaryFace, static_cast<FT_ULong>(cp));
+	if (gid != 0)
+	{
+		return ResolvedGlyph{ primaryId, static_cast<std::uint32_t>(gid) };
+	}
+
+	const ResolvedGlyph fb = m_impl->ResolveFallbackGlyph(primaryFace, font.weight, font.italic, cp);
+	if (fb.faceId != 0 && fb.glyphIndex != 0)
+	{
+		return fb;
+	}
+	return ResolvedGlyph{ primaryId, 0 };
+}
+
 std::size_t FontEngine::MeasureTextCacheMissCount() const noexcept
 {
 	return m_impl->measureMissCount;
@@ -737,7 +888,7 @@ Size FontEngine::MeasureText(const Font& font, const std::string& text)
 			//   否则「测量宽」与「断行宽」失配。批一语义**逐条保留**（memo 命中零 FT load、
 			//   gid=0 永不入 memo、上限清空、缺字形跳过）。
 			long advance = 0;
-			if (!impl.AdvanceOf(face, faceId, px, cp, advance))
+			if (!impl.AdvanceOf(face, faceId, font.weight, font.italic, px, cp, advance))
 			{
 				continue;   // 缺字形 ⇒ 跳过（advance 不计）——与既有行为逐位一致
 			}
@@ -790,7 +941,7 @@ TextFit FontEngine::FitText(const Font& font, const std::string& text,
 	for (std::size_t i = startCp; i < codepoints.size(); ++i)
 	{
 		long advance = 0;
-		if (!impl.AdvanceOf(face, faceId, px, codepoints[i], advance))
+		if (!impl.AdvanceOf(face, faceId, font.weight, font.italic, px, codepoints[i], advance))
 		{
 			// ★ 缺字形 ⇒ advance 不计但**码点仍被消费**（与 `MeasureText` 求和逐位一致的必要条件：
 			//   若此处 return，缺字形文本会在断行时「少消费一个字」⇒ 与测宽口径分裂）。
@@ -851,7 +1002,7 @@ TextFit FontEngine::FitText(const Font& font, const std::string& text,
 	for (std::size_t i = startCp; i < cps.size(); ++i)
 	{
 		long advance = 0;
-		if (!impl.AdvanceOf(face, faceId, px, cps[i], advance))
+		if (!impl.AdvanceOf(face, faceId, font.weight, font.italic, px, cps[i], advance))
 		{
 			// ★ 缺字形 ⇒ advance 不计但**码点仍被消费**（同 4 参 `:541`——与 MeasureText 求和一致的必要条件）
 			++fitCp;
@@ -929,6 +1080,37 @@ float FontEngine::Ascent(const Font& font)
 	return ascent;
 }
 
+float FontEngine::Descent(const Font& font)
+{
+	Impl& impl = *m_impl;
+	const int px = PixelSize(font);
+	const FaceId faceId = FaceIdFor(font.family, font.weight, font.italic);
+
+	const auto cached = impl.descentCache.find({ faceId, px });
+	if (cached != impl.descentCache.end())
+	{
+		return cached->second;
+	}
+
+	float descent = 0.0f;
+	FT_Face face = impl.FaceOf(faceId);
+	if (face != nullptr)
+	{
+		FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(px));
+
+		// ★ FreeType metrics.descender 通常 <= 0（26.6 定点），取非负下伸深度并向上取整以防底部裁切
+		const float rawDesc = -static_cast<float>(face->size->metrics.descender) / 64.0f;
+		descent = (std::max)(0.0f, std::ceil(rawDesc));
+	}
+
+	if (impl.descentCache.size() >= kMaxAscentCache)
+	{
+		impl.descentCache.clear();
+	}
+	impl.descentCache.emplace(std::make_pair(faceId, px), descent);
+	return descent;
+}
+
 bool FontEngine::AdvancePx(const Font& font, char32_t cp, long& out)
 {
 	// ★ 审计 #62 / H2：`Impl::AdvanceOf` 的**唯一对外出口**——渲染侧（GL）与测量侧
@@ -945,19 +1127,19 @@ bool FontEngine::AdvancePx(const Font& font, char32_t cp, long& out)
 		return false;   // 无可用 face（与 MeasureText 的空结果同族）
 	}
 	FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(px));
-	return impl.AdvanceOf(face, faceId, px, cp, out);
+	return impl.AdvanceOf(face, faceId, font.weight, font.italic, px, cp, out);
 }
 
 bool FontEngine::Glyph(const Font& font, char32_t cp, GlyphBitmap& out)
 {
-	// ★ Phase 26 批三：本方法 = 「构建键 → 委派 `GlyphByKey`」（键型缓存单点，避免两处实现漂移）
-	const std::uint32_t glyphIndex = GlyphIndex(font, cp);
-	if (glyphIndex == 0)
+	// ★ Phase 26 批三 + 多字体回退：经 ResolveGlyph 解析（主 face 优先，缺字形走回退链）→ 委派 `GlyphByKey`
+	const ResolvedGlyph resolved = ResolveGlyph(font, cp);
+	if (resolved.faceId == 0 || resolved.glyphIndex == 0)
 	{
-		return false;   // 该 face 无此字形（或 face 无效）
+		return false;   // 主 face 与回退链均无此字形（或 face 无效）
 	}
 
-	const GlyphKey key{ FaceIdFor(font.family, font.weight, font.italic), glyphIndex, PixelSize(font),
+	const GlyphKey key{ resolved.faceId, resolved.glyphIndex, PixelSize(font),
 	                    static_cast<std::uint8_t>(HintingMode::Normal) };
 	return GlyphByKey(key, out);
 }
@@ -981,19 +1163,14 @@ bool FontEngine::GlyphByKey(const GlyphKey& key, GlyphBitmap& out)
 
 	FT_Set_Pixel_Sizes(face, 0, static_cast<FT_UInt>(key.pixelSize));
 
-	// ★ rasterization policy 落到**具体调用**（详设 §1.3 ③）：
-	//   `FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL` + `FT_RENDER_MODE_NORMAL`（8-bit 灰度 AA）
-	//   ★ + `FT_LOAD_NO_BITMAP`（v1.1）：**强制矢量渲染**——① 本类的位图拷贝按 8bpp 灰度
-	//   写死（FT_PIXEL_MODE_MONO 的 1bpp 内嵌点阵会被错读 = 字形污染）；② 内嵌点阵是
-	//   GDI 观感的产物，GL 矢量渲染保持质量一致；③ SimSun 在 12~16px 有 MONO 点阵，
-	//   默认字体改 SimSun 后此 flag 从「可选」变「必需」。
-	if (FT_Load_Glyph(face, key.glyphIndex,
-	                  FT_LOAD_DEFAULT | FT_LOAD_TARGET_NORMAL | FT_LOAD_NO_BITMAP) != 0)
+	const FT_Int32 loadFlags = GlyphLoadFlags(bound->synthBold, bound->synthItalic);
+	if (FT_Load_Glyph(face, key.glyphIndex, loadFlags) != 0)
 	{
 		return false;
 	}
 	ApplySynthesis(face->glyph, bound->synthBold, bound->synthItalic);
-	if (FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) != 0)
+	if (face->glyph->format != FT_GLYPH_FORMAT_BITMAP
+	    && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) != 0)
 	{
 		return false;
 	}
@@ -1011,17 +1188,30 @@ bool FontEngine::GlyphByKey(const GlyphKey& key, GlyphBitmap& out)
 		bitmap.a8.resize(static_cast<std::size_t>(bitmap.width)
 		                 * static_cast<std::size_t>(bitmap.height));
 
-		// ★ `FT_RENDER_MODE_NORMAL` 的 `FT_Bitmap` 是 top-down、pitch > 0；逐行拷（不用 memcpy
-		//   以免假设 pitch == width）
-		const unsigned char* const src = face->glyph->bitmap.buffer;
-		const int pitch = face->glyph->bitmap.pitch;
+		const FT_Bitmap& ftBmp = face->glyph->bitmap;
+		const unsigned char* const src = ftBmp.buffer;
+		const int pitch = ftBmp.pitch;
+		const int absPitch = (pitch >= 0) ? pitch : -pitch;
 		for (int y = 0; y < bitmap.height; ++y)
 		{
-			const unsigned char* const row = src + static_cast<std::ptrdiff_t>(y) * pitch;
-			for (int x = 0; x < bitmap.width; ++x)
+			const int srcY = (pitch >= 0) ? y : (bitmap.height - 1 - y);
+			const unsigned char* const row = src + static_cast<std::ptrdiff_t>(srcY) * absPitch;
+			std::uint8_t* const dstRow = bitmap.a8.data()
+				+ static_cast<std::size_t>(y) * static_cast<std::size_t>(bitmap.width);
+			if (ftBmp.pixel_mode == FT_PIXEL_MODE_MONO)
 			{
-				bitmap.a8[static_cast<std::size_t>(y) * static_cast<std::size_t>(bitmap.width)
-				          + static_cast<std::size_t>(x)] = row[x];
+				// 1bpp MSB-first 内嵌点阵解码为 0 / 255 覆盖度（如 SimSun 12~16px EBDT）
+				for (int x = 0; x < bitmap.width; ++x)
+				{
+					dstRow[x] = ((row[x >> 3] & (0x80u >> (x & 7))) != 0) ? 255 : 0;
+				}
+			}
+			else
+			{
+				for (int x = 0; x < bitmap.width; ++x)
+				{
+					dstRow[x] = row[x];
+				}
 			}
 		}
 	}

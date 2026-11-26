@@ -89,6 +89,42 @@ std::wstring FontsDirectoryWide()
 	return dir;
 }
 
+/// @brief 当前用户字体目录（Windows 10 1809+ per-user fonts：`%LOCALAPPDATA%\Microsoft\Windows\Fonts`）
+std::wstring UserFontsDirectoryWide()
+{
+	wchar_t buffer[MAX_PATH]{};
+	const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);
+	if (length == 0 || length >= MAX_PATH)
+	{
+		return {};
+	}
+
+	std::wstring dir(buffer, length);
+	dir += L"\\Microsoft\\Windows\\Fonts";
+	return dir;
+}
+
+/// @brief 将注册表项中的文件名或绝对路径规范为完整宽路径
+std::wstring ResolveFontPathWide(const std::wstring& fileOrPath, const std::wstring& defaultDir)
+{
+	if (fileOrPath.empty())
+	{
+		return {};
+	}
+	const bool isAbsolute =
+		(fileOrPath.find(L':') != std::wstring::npos) ||
+		(fileOrPath.rfind(L"\\\\", 0) == 0);
+	if (isAbsolute)
+	{
+		return fileOrPath;
+	}
+	if (defaultDir.empty())
+	{
+		return {};
+	}
+	return defaultDir + L"\\" + fileOrPath;
+}
+
 }   // namespace
 
 std::string Win32FontSource::DefaultFontFile()
@@ -136,7 +172,7 @@ std::string Win32FontSource::ResolveFile(const std::string& family) const
 
 	// ★ 路径 ①：**family 视作文件名**直查（如 "consola.ttf"）——Phase 26 起的既有行为，
 	//   **保留且优先**：既有调用点与 T26-6 ③ 的期望因此逐位不变（条 95⑤）。
-	//   family 是 UTF-8 ⇒ 先转宽再拼路径（探测用宽 API，不受代码页限制）。
+	//   先查系统字体目录，再查用户字体目录（HKCU per-user fonts）。
 	const std::wstring wideFamily = UTF8ToWide(family);
 	if (wideFamily.empty())
 	{
@@ -149,16 +185,34 @@ std::string Win32FontSource::ResolveFile(const std::string& family) const
 		return WideToAnsi(candidate);
 	}
 
+	const std::wstring userDir = UserFontsDirectoryWide();
+	if (!userDir.empty())
+	{
+		const std::wstring userCandidate = userDir + L"\\" + wideFamily;
+		if (FileExistsWide(userCandidate))
+		{
+			return WideToAnsi(userCandidate);
+		}
+	}
+
 	// ★★ 路径 ②：**族名反查**（REQ-09）——GDI 链把同一个串当**族名**用
 	//   （`LOGFONTW.lfFaceName`），此前本链只认文件名 ⇒ 写族名时 GDI 命中、GL **静默回退默认 face**。
 	//   ⇒ 补上族名维度后，同一个 `Font::family` 才能让两条链落到同一张 face。
 	const std::string byFamily = FamilyToFileName(family);
 	if (!byFamily.empty())
 	{
-		const std::wstring resolved = dir + L"\\" + UTF8ToWide(byFamily);
+		const std::wstring resolved = ResolveFontPathWide(UTF8ToWide(byFamily), dir);
 		if (FileExistsWide(resolved))
 		{
 			return WideToAnsi(resolved);
+		}
+		if (!userDir.empty())
+		{
+			const std::wstring userResolved = ResolveFontPathWide(UTF8ToWide(byFamily), userDir);
+			if (FileExistsWide(userResolved))
+			{
+				return WideToAnsi(userResolved);
+			}
 		}
 	}
 
@@ -170,44 +224,47 @@ void Win32FontSource::ForEachFontRegistryKey(
 	const std::function<void(const std::string&, const std::string&)>& onEntry)
 {
 	// ★ Phase 36 批二（△10）：从 FamilyToFileName 提取的**共享枚举**——注册表
-	//   `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts` 的
-	//   「(复合)族名 + (TrueType)" → 文件名」表。★ 只用注册表、不用 EnumFontFamiliesExW：
-	//   后者能枚举族名但拿不到文件名（REQ-09 实测结论）。
+	//   `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`（系统字体）与
+	//   `HKCU\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`（Windows 10 1809+ 用户字体）。
 	const wchar_t* const kKey =
-	L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts";
-	HKEY key = nullptr;
-	if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
+		L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts";
+	const HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+	for (HKEY root : roots)
 	{
-		return;   // 读不到注册表 ⇒ 空串（由调用方回退 + 告警，不静默换字体）
-	}
-	DWORD index = 0;
-	wchar_t nameBuf[512]{};
-	BYTE valueBuf[1024]{};
-	for (;;)
-	{
-		DWORD nameLen = 512;
-		DWORD valueLen = 1024;
-		DWORD type = 0;
-		const LONG rc = RegEnumValueW(key, index++, nameBuf, &nameLen, nullptr, &type,
-		                              valueBuf, &valueLen);
-		if (rc != ERROR_SUCCESS)
-		{
-			break;
-		}
-		if (type != REG_SZ)
+		HKEY key = nullptr;
+		if (RegOpenKeyExW(root, kKey, 0, KEY_READ, &key) != ERROR_SUCCESS)
 		{
 			continue;
 		}
-		// ★★ `RegEnumValueW` 的 `REG_SZ` 数据是 **UTF-16**（不是窄串）——按 `wchar_t*` 读再转 UTF-8
-		const std::string keyU8 = WideToUtf8(nameBuf);
-		const std::string fileU8 = WideToUtf8(reinterpret_cast<const wchar_t*>(valueBuf));
-		if (fileU8.empty())
+		DWORD index = 0;
+		wchar_t nameBuf[512]{};
+		BYTE valueBuf[1024]{};
+		for (;;)
 		{
-			continue;
+			DWORD nameLen = 512;
+			DWORD valueLen = 1024;
+			DWORD type = 0;
+			const LONG rc = RegEnumValueW(key, index++, nameBuf, &nameLen, nullptr, &type,
+			                              valueBuf, &valueLen);
+			if (rc != ERROR_SUCCESS)
+			{
+				break;
+			}
+			if (type != REG_SZ)
+			{
+				continue;
+			}
+			// ★★ `RegEnumValueW` 的 `REG_SZ` 数据是 **UTF-16**（不是窄串）——按 `wchar_t*` 读再转 UTF-8
+			const std::string keyU8 = WideToUtf8(nameBuf);
+			const std::string fileU8 = WideToUtf8(reinterpret_cast<const wchar_t*>(valueBuf));
+			if (fileU8.empty())
+			{
+				continue;
+			}
+			onEntry(keyU8, fileU8);
 		}
-		onEntry(keyU8, fileU8);
+		RegCloseKey(key);
 	}
-	RegCloseKey(key);
 }
 
 
@@ -315,6 +372,15 @@ std::vector<FontSourceCandidate> Win32FontSource::ResolveFileCandidates(const st
 	{
 		out.push_back({WideToAnsi(direct), 0, true});
 	}
+	const std::wstring userDir = UserFontsDirectoryWide();
+	if (!userDir.empty())
+	{
+		const std::wstring userDirect = userDir + L"\\" + wideFamily;
+		if (FileExistsWide(userDirect))
+		{
+			out.push_back({WideToAnsi(userDirect), 0, true});
+		}
+	}
 	// ② 注册表逐项：键名剥后缀 → ` & ` 拆项 → **每一项**独立判
 	//    「== family（完全相等）/ family+␣ 前缀（样式变体）」→ 命中项产出候选。
 	//    ★ 档位**不在此判定**（face 自身 OS/2.usWeightClass 提供——样式词映射表废除）；
@@ -350,7 +416,12 @@ std::vector<FontSourceCandidate> Win32FontSource::ResolveFileCandidates(const st
 		{
 			return;   // 本键无命中项
 		}
-		const std::wstring resolved = dir + L"\\" + UTF8ToWide(fileU8);
+		const std::wstring wideFile = UTF8ToWide(fileU8);
+		std::wstring resolved = ResolveFontPathWide(wideFile, dir);
+		if (!FileExistsWide(resolved) && !userDir.empty())
+		{
+			resolved = ResolveFontPathWide(wideFile, userDir);
+		}
 		if (!FileExistsWide(resolved))
 		{
 			return;   // 注册表有但文件不在（镜像 legacy 的存在性检查）
@@ -363,6 +434,7 @@ std::vector<FontSourceCandidate> Win32FontSource::ResolveFileCandidates(const st
 std::vector<std::string> Win32FontSource::EnumerateInstalledFiles() const
 {
 	const std::wstring dir = FontsDirectoryWide();
+	const std::wstring userDir = UserFontsDirectoryWide();
 	std::vector<std::string> out;
 	std::set<std::wstring> seenWideLower;
 	ForEachFontRegistryKey([&](const std::string& /*keyU8*/, const std::string& fileU8) {
@@ -371,10 +443,11 @@ std::vector<std::string> Win32FontSource::EnumerateInstalledFiles() const
 		{
 			return;
 		}
-		const bool isAbsolute =
-			(wideFile.find(L':') != std::wstring::npos) ||
-			(wideFile.rfind(L"\\\\", 0) == 0);
-		const std::wstring resolved = isAbsolute ? wideFile : (dir + L"\\" + wideFile);
+		std::wstring resolved = ResolveFontPathWide(wideFile, dir);
+		if (!FileExistsWide(resolved) && !userDir.empty())
+		{
+			resolved = ResolveFontPathWide(wideFile, userDir);
+		}
 		if (!FileExistsWide(resolved))
 		{
 			return;
@@ -394,6 +467,40 @@ std::vector<std::string> Win32FontSource::EnumerateInstalledFiles() const
 			out.push_back(std::move(ansi));
 		}
 	});
+	return out;
+}
+
+std::vector<std::string> Win32FontSource::FallbackFontFiles() const
+{
+	// 按优先级提供系统回退字体（CJK → 符号 → 通用拉丁），对齐 GDI FontLink 的常见混排体验
+	static const wchar_t* const kFallbacks[] = {
+		L"msyh.ttc",      // 微软雅黑（现代 CJK + 拉丁 + 常用标点）
+		L"simsun.ttc",    // 宋体（广覆 CJK）
+		L"seguisym.ttf",  // Segoe UI Symbol（箭头、勾选 ✔、几何与 UI 符号）
+		L"segoeui.ttf",   // Segoe UI（拉丁扩展/西里尔/希腊）
+		L"arial.ttf",     // Arial（通用兜底）
+	};
+
+	const std::wstring dir = FontsDirectoryWide();
+	if (dir.empty())
+	{
+		return {};
+	}
+
+	std::vector<std::string> out;
+	out.reserve(sizeof(kFallbacks) / sizeof(kFallbacks[0]));
+	for (const wchar_t* name : kFallbacks)
+	{
+		const std::wstring candidate = dir + L"\\" + name;
+		if (FileExistsWide(candidate))
+		{
+			std::string ansi = WideToAnsi(candidate);
+			if (!ansi.empty())
+			{
+				out.push_back(std::move(ansi));
+			}
+		}
+	}
 	return out;
 }
 

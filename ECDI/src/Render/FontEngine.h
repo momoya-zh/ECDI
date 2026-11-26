@@ -75,6 +75,9 @@ public:
 	/// @brief 测量基准 DPI（★ D26-2：唯一 DIP→px 基准；`<= 0` ⇒ 按 96）
 	void SetDpi(int dpi);
 
+	/// @brief 当前生效的测量基准 DPI（恒 > 0，默认 96）
+	int Dpi() const noexcept;
+
 	/// @brief DIP 字号 → 物理像素（★★ Phase 26 **唯一转换路径**——测量与渲染共用）
 	/// @details 与既有 GDI 两条链**同一公式**（`lround(size·dpi/96)`，**float 口径**）。
 	///          ★ **不得**改用 `DpiConversion::DipToPixels`——那是几何链路的 **int** 口径，
@@ -95,10 +98,20 @@ public:
 	/// @return 有效 `FaceId`；**无可用 face ⇒ 0**（0 恒为无效——id 从 1 起分配）
 	FaceId FaceIdFor(const std::string& family, std::uint16_t weight = 400, bool italic = false);
 
+	/// @brief 经回退链解析后的实际 (FaceId, glyphIndex)
+	struct ResolvedGlyph{
+		FaceId faceId = 0;
+		std::uint32_t glyphIndex = 0;
+	};
+
 	/// @brief codepoint → glyph index（★ 修正：调用方经此取，**不直调 `FT_Get_Char_Index`**）
-	/// @details 内部 = `FT_Get_Char_Index` ⇒ ★ **`FT_*` 仍只出现在本类 `.cpp`**（契约 C-4）。
-	/// @return glyph index；`0` = 该 face 无此字形
+	/// @details 内部 = `FT_Get_Char_Index`（仅查主 face，不走回退链）⇒ ★ **`FT_*` 仍只出现在本类 `.cpp`**（契约 C-4）。
+	/// @return glyph index；`0` = 主 face 无此字形
 	std::uint32_t GlyphIndex(const Font& font, char32_t cp);
+
+	/// @brief 解析码点对应的实际渲染/测量 face 与 glyphIndex（主 face 优先，缺字形时沿回退链查找）
+	/// @details 若主 face 与回退链均不含该码点，返回 `{ primaryFaceId, 0 }`；主 face 无效返回 `{ 0, 0 }`。
+	ResolvedGlyph ResolveGlyph(const Font& font, char32_t cp);
 
 	/// @brief 测量文本尺寸——★ **单位恒为 DIP**（`TextMeasurer` 契约）
 	/// @details ★ **带 metrics 缓存**（键含 text + size + family + **dpi**）——
@@ -165,6 +178,11 @@ public:
 	/// @note 与 `GlyphBitmap::bearingY` 同族单位（物理像素）；`pixelSize` 由 `PixelSize` 决定。
 	/// @return ascent（px，**>= 0**）；无 face ⇒ 0
 	float Ascent(const Font& font);
+
+	/// @brief **基线 → 下伸底边**的距离 = descent（★ **物理像素**，非负量）
+	/// @details 与 `Ascent` 同源同 face / 同一 pixelSize（取 FreeType `metrics.descender` 的非负深度）。
+	/// @return descent（px，**>= 0**）；无 face ⇒ 0
+	float Descent(const Font& font);
 
 	/// @brief 取字形位图（供 GL 侧栅格化）——★ 返回 **CPU** 位图，不碰 GL
 	/// @details miss ⇒ `FT_Set_Pixel_Sizes` + `FT_Load_Glyph` + `FT_Render_Glyph(NORMAL)`。

@@ -41,11 +41,15 @@ public:
 
 	float LineHeight(const Font& font) override;
 	float Ascent(const Font& font) override;
+	float Descent(const Font& font) override;
 
 private:
+	/// @brief 从已注入窗口同步最新 DPI 到共享 FontEngine，并返回当前生效 DPI（无窗口时直接读引擎 DPI）
+	int SyncDpi() const;
+
 	/// ★ 与 `GLRenderer` **共享**（外部评审 §9/§10：保持 `shared_ptr`——不引入更复杂的所有权）
 	std::shared_ptr<FontEngine> m_engine;
-	int m_dpi = 96;
+	void* m_nativeWindow = nullptr;   ///< 窗口句柄（保持本头零 Windows.h 依赖；跨屏时与 GDITextMeasurer 同法实时取 DPI）
 };
 
 }

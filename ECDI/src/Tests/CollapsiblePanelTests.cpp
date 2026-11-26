@@ -7,8 +7,11 @@
 #include "Render/RecordingBackend.h"
 // ── 审计 M7（#67）：真窗口动画路径用例所需（本文件此前无有窗口用例）──
 #include "ECDI/Application/Application.h"
+#include "ECDI/Layout/HorizontalLayout.h"
+#include "ECDI/Layout/VerticalLayout.h"
 #include "ECDI/Window/Window.h"
 #include "ECDI/Animation/AnimationManager.h"
+#include "WindowProbe.h"
 
 #include <chrono>
 #include <memory>
@@ -521,6 +524,127 @@ void Test67WindowedAnimationKeepsAnchor()
 	window.Release();
 }
 
+// ── #80-1：fillCrossAxis 收起态不抹零展开基准（Vertical + Horizontal）──
+void Test80FillCrossAxisDoesNotWipeBasis()
+{
+	// ① VerticalLayout(fillCrossAxis=true) + Down
+	{
+		Widget root;
+		root.SetSize(300, 400);
+		root.SetLayout(std::make_unique<VerticalLayout>(0, true));
+
+		auto panelOwned = std::make_unique<CollapsiblePanel>();
+		CollapsiblePanel* panel = panelOwned.get();
+		panel->SetSize(100, 120);   // 收起态基准高 120
+		root.AddChild(std::move(panelOwned));
+
+		auto footerOwned = std::make_unique<Widget>();
+		Widget* footer = footerOwned.get();
+		footer->SetSize(100, 30);
+		root.AddChild(std::move(footerOwned));
+
+		root.Arrange();
+		EXPECT_EQ(panel->GetWidth(), 300);   // 跨轴已填满
+		EXPECT_EQ(panel->GetHeight(), 0);    // 动画轴保持 0
+		EXPECT_EQ(footer->GetY(), 0);
+
+		// 展开后动画轴基准高必须保留 120（修前被 VerticalLayout::Arrange 的 SetSize(300, 0) 抹成 0）
+		panel->SetExpanded(true);
+		EXPECT_EQ(panel->GetHeight(), 120);
+		EXPECT_EQ(panel->GetWidth(), 300);
+		EXPECT_TRUE(root.NeedsLayout());
+
+		root.Arrange();
+		EXPECT_EQ(footer->GetY(), 120);
+	}
+
+	// ② HorizontalLayout(fillCrossAxis=true) + Right
+	{
+		Widget root;
+		root.SetSize(400, 260);
+		root.SetLayout(std::make_unique<HorizontalLayout>(0, true));
+
+		auto panelOwned = std::make_unique<CollapsiblePanel>();
+		CollapsiblePanel* panel = panelOwned.get();
+		panel->SetExpandDirection(ExpandDirection::Right);
+		panel->SetSize(140, 80);   // 收起态基准宽 140
+		root.AddChild(std::move(panelOwned));
+
+		root.Arrange();
+		EXPECT_EQ(panel->GetWidth(), 0);
+		EXPECT_EQ(panel->GetHeight(), 260);
+
+		panel->SetExpanded(true);
+		EXPECT_EQ(panel->GetWidth(), 140);
+		EXPECT_EQ(panel->GetHeight(), 260);
+	}
+}
+
+// ── #80-2：真窗口动画期间逐帧置脏父布局、0 帧滞后重排且中途 Toggle 不污染基准 ──
+void Test80AnimationDrivesParentLayoutZeroLag()
+{
+	ECDI::Test::WindowProbe probe("ECDI_P80_AnimLayout");
+	probe.hwnd = ::FindWindowW(nullptr, L"ECDI_P80_AnimLayout");
+	EXPECT_TRUE(probe.hwnd != nullptr);
+	if (probe.hwnd == nullptr) return;
+	probe.ShowAndSettle();
+
+	Widget& root = probe.window->GetRootWidget();
+	const int rootW = root.GetWidth();
+	root.SetLayout(std::make_unique<VerticalLayout>(0, true));
+
+	auto headerOwned = std::make_unique<Widget>();
+	headerOwned->SetSize(100, 40);
+	root.AddChild(std::move(headerOwned));
+
+	auto panelOwned = std::make_unique<CollapsiblePanel>();
+	CollapsiblePanel* panel = panelOwned.get();
+	panel->SetSize(100, 120);
+	root.AddChild(std::move(panelOwned));
+
+	auto footerOwned = std::make_unique<Widget>();
+	Widget* footer = footerOwned.get();
+	footer->SetSize(100, 30);
+	root.AddChild(std::move(footerOwned));
+
+	probe.PumpOneFrame();
+	EXPECT_EQ(panel->GetWidth(), rootW);
+	EXPECT_EQ(panel->GetHeight(), 0);
+	EXPECT_EQ(footer->GetY(), 40);
+	EXPECT_FALSE(root.NeedsLayout());
+
+	// 启动展开动画（0 -> 120）
+	panel->SetExpanded(true);
+	AnimationManager& anim = probe.window->GetAnimationManager();
+	anim.Tick(std::chrono::milliseconds(60));
+	EXPECT_TRUE(panel->GetHeight() > 0 && panel->GetHeight() < 120);
+	EXPECT_TRUE(root.NeedsLayout());
+
+	// 帧首结算同步重排：同帧 footer 紧跟 panel 下移，0 帧滞后
+	probe.PumpOneFrame();
+	EXPECT_FALSE(root.NeedsLayout());
+	EXPECT_EQ(panel->GetWidth(), rootW);
+	EXPECT_EQ(footer->GetY(), 40 + panel->GetHeight());
+
+	// 动画中途反向 Toggle 折叠 → 不得把中间高度记成展开基准
+	panel->Toggle();
+	anim.Tick(std::chrono::milliseconds(250));
+	probe.PumpOneFrame();
+	EXPECT_FALSE(panel->IsExpanded());
+	EXPECT_EQ(panel->GetHeight(), 0);
+	EXPECT_EQ(footer->GetY(), 40);
+
+	// 再次展开走完：必须恢复完整基准高度 120（非中途高度）
+	panel->Toggle();
+	anim.Tick(std::chrono::milliseconds(250));
+	probe.PumpOneFrame();
+	EXPECT_TRUE(panel->IsExpanded());
+	EXPECT_EQ(panel->GetHeight(), 120);
+	EXPECT_EQ(panel->GetWidth(), rootW);
+	EXPECT_EQ(footer->GetY(), 160);
+	EXPECT_FALSE(root.NeedsLayout());
+}
+
 void ECDI::Test::RegisterCollapsiblePanelTests()
 {
     GetTestRegistry().Add("CollapsiblePanel.CollapseVisibilityPin", &Test30CollapseVisibilityPin);   // T30-7（Phase 30 批二）
@@ -529,6 +653,8 @@ void ECDI::Test::RegisterCollapsiblePanelTests()
     GetTestRegistry().Add("CollapsiblePanel.LeftNoDriftAcrossToggles", &Test67LeftNoDriftAcrossToggles);
     GetTestRegistry().Add("CollapsiblePanel.DownRightZeroRegression",  &Test67DownRightZeroRegression);
     GetTestRegistry().Add("CollapsiblePanel.WindowedAnimationKeepsAnchor", &Test67WindowedAnimationKeepsAnchor);
+    GetTestRegistry().Add("CollapsiblePanel.FillCrossAxisDoesNotWipeBasis",    &Test80FillCrossAxisDoesNotWipeBasis);
+    GetTestRegistry().Add("CollapsiblePanel.AnimationDrivesParentLayoutZeroLag", &Test80AnimationDrivesParentLayoutZeroLag);
     GetTestRegistry().Add("CollapsiblePanel.DefaultCollapsed",     &TestDefaultCollapsed);
     GetTestRegistry().Add("CollapsiblePanel.DownCollapse",          &TestDownCollapse);
     GetTestRegistry().Add("CollapsiblePanel.UpCollapse",            &TestUpCollapse);

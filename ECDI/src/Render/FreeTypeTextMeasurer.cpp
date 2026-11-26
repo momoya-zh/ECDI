@@ -16,9 +16,10 @@ FreeTypeTextMeasurer::FreeTypeTextMeasurer(std::shared_ptr<FontEngine> engine)
 
 void FreeTypeTextMeasurer::Initialize(const PlatformRenderContext& context)
 {
-	// ★ Phase 26：与 GDITextMeasurer::Initialize 同法——取窗口 DPI 注入共享的 FontEngine
+	// ★ Phase 26：与 GDITextMeasurer::Initialize 同法——取窗口句柄并注入初始窗口 DPI 到共享的 FontEngine
 	//   ⇒ 测量基准 = 窗口 DPI = GL 渲染链基准（D-8 在 GL 侧的闭合）。
 	const HWND hwnd = static_cast<const Win32RenderContext&>(context).GetHandle();
+	m_nativeWindow = hwnd;
 
 	int dpi = (hwnd != nullptr) ? GetDpiForWindow(hwnd) : 0;
 	if (dpi <= 0)
@@ -26,17 +27,34 @@ void FreeTypeTextMeasurer::Initialize(const PlatformRenderContext& context)
 		dpi = 96;   // fail-safe（无窗口 / 失败——与 DpiConversion 一致）
 	}
 
-	m_dpi = dpi;
 	if (m_engine)
 	{
 		m_engine->SetDpi(dpi);
 	}
 }
 
+int FreeTypeTextMeasurer::SyncDpi() const
+{
+	if (m_nativeWindow != nullptr)
+	{
+		const int winDpi = GetDpiForWindow(static_cast<HWND>(m_nativeWindow));
+		if (winDpi > 0 && m_engine)
+		{
+			m_engine->SetDpi(winDpi);
+		}
+	}
+	return m_engine ? m_engine->Dpi() : 96;
+}
+
 Size FreeTypeTextMeasurer::MeasureText(const Font& font, const std::string& text)
 {
 	// ★ 返回值恒为 **DIP**（`FontEngine` 内部折好——见其 `MeasureText` 注释）
-	return m_engine ? m_engine->MeasureText(font, text) : Size{};
+	if (!m_engine)
+	{
+		return Size{};
+	}
+	(void)SyncDpi();
+	return m_engine->MeasureText(font, text);
 }
 
 TextFit FreeTypeTextMeasurer::FitText(const Font& font, const std::string& text,
@@ -50,6 +68,7 @@ TextFit FreeTypeTextMeasurer::FitText(const Font& font, const std::string& text,
 		const std::size_t totalCp = ByteOffsetToCodepointIndex(text, text.size());
 		return TextFit{ (startCp < totalCp) ? (totalCp - startCp) : 0, 0.0f };
 	}
+	(void)SyncDpi();
 	return m_engine->FitText(font, text, startCp, maxWidth);
 }
 
@@ -69,12 +88,18 @@ TextFit FreeTypeTextMeasurer::FitText(const Font& font, const std::string& text,
 		const std::size_t totalCp = byteOffsets.size() - 1;
 		return TextFit{ (startCp < totalCp) ? (totalCp - startCp) : 0, 0.0f };
 	}
+	(void)SyncDpi();
 	return m_engine->FitText(font, text, startCp, maxWidth, cps, byteOffsets);
 }
 
 float FreeTypeTextMeasurer::LineHeight(const Font& font)
 {
-	return m_engine ? m_engine->LineHeight(font) : font.size;
+	if (!m_engine)
+	{
+		return font.size;
+	}
+	(void)SyncDpi();
+	return m_engine->LineHeight(font);
 }
 
 float FreeTypeTextMeasurer::Ascent(const Font& font)
@@ -83,8 +108,18 @@ float FreeTypeTextMeasurer::Ascent(const Font& font)
 	{
 		return font.size;
 	}
-	const int effectiveDpi = (m_dpi > 0) ? m_dpi : 96;
+	const int effectiveDpi = SyncDpi();
 	return std::floor(m_engine->Ascent(font)) * 96.0f / static_cast<float>(effectiveDpi);
+}
+
+float FreeTypeTextMeasurer::Descent(const Font& font)
+{
+	if (!m_engine)
+	{
+		return 0.0f;
+	}
+	const int effectiveDpi = SyncDpi();
+	return m_engine->Descent(font) * 96.0f / static_cast<float>(effectiveDpi);
 }
 
 }
