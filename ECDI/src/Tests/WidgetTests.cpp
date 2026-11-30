@@ -1,5 +1,6 @@
 #include "RunAllTests.h"
 #include "TestFramework.h"
+#include "WindowProbe.h"
 
 #include <Windows.h>
 #ifdef DrawText
@@ -19,6 +20,7 @@
 #include "ECDI/Widget/Panel.h"
 #include "ECDI/Widget/Label.h"
 #include "ECDI/Widget/Button.h"
+#include "ECDI/Widget/CheckBox.h"
 #include "ECDI/Widget/TextBox.h"
 #include "ECDI/Widget/Widget.h"
 #include "ECDI/Window/Window.h"
@@ -3551,6 +3553,221 @@ void Test48SpanBackgroundCacheRefresh() {
     }
 }
 
+// ── Phase 49 T49-9：SetShowFocusRect 通用 setter 边界（同值 no-op / 真变仅重绘）──
+void Test49ShowFocusRectSetterContract()
+{
+    // ① 无窗口：同值 no-op，焦点与选中态不变
+    CheckBox detached("Detached");
+    detached.SetChecked(true);
+    detached.SetShowFocusRect(true);
+    detached.SetShowFocusRect(false);
+    detached.SetShowFocusRect(false);
+    EXPECT_FALSE(detached.ShowFocusRect());
+    EXPECT_TRUE(detached.IsChecked());
+    EXPECT_FALSE(detached.HasFocus());
+
+    // ② 真窗口：同值不脏 region 不启动画；真变脏 region 且不置布局脏
+    ECDI::Test::WindowProbe probe("ECDI_T49_9");
+    probe.hwnd = ::FindWindowW(nullptr, L"ECDI_T49_9");
+    EXPECT_TRUE(probe.hwnd != nullptr);
+
+    auto btnPtr = std::make_unique<Button>("FocusBtn");
+    btnPtr->SetPosition(10, 10);
+    btnPtr->SetSize(80, 30);
+    Button* btn = btnPtr.get();
+    probe.window->GetRootWidget().AddChild(std::move(btnPtr));
+
+    probe.ShowAndSettle();
+    probe.window->SetFocusedWidget(btn);
+    probe.window->GetAnimationManager().Tick(std::chrono::milliseconds(200));
+    probe.PumpOneFrame();
+    probe.ClearRegion();
+
+    // 同值 true -> true：严格 no-op
+    btn->SetShowFocusRect(true);
+    EXPECT_FALSE(probe.RegionDirty());
+    EXPECT_FALSE(probe.window->GetAnimationManager().HasActive());
+    EXPECT_TRUE(btn->HasFocus());
+
+    // 真变 true -> false：请求重绘且不触发布局脏
+    btn->SetShowFocusRect(false);
+    EXPECT_TRUE(probe.RegionDirty());
+    EXPECT_FALSE(btn->NeedsLayout());
+    EXPECT_TRUE(btn->HasFocus());
+    EXPECT_TRUE(probe.window->GetAnimationManager().HasActive());
+}
+
+// ── Phase 49 T49-10：Button / TextBox 双向切换（D49-5a：去绘制硬门控，150ms 平滑淡变）──
+void Test49ButtonAndTextBoxFocusRectToggle()
+{
+    auto findFocusRect = [](const CommandBuffer& cmds) -> const DrawFocusRectCommand* {
+        for (const auto& cmd : cmds) {
+            if (const auto* fr = std::get_if<DrawFocusRectCommand>(&cmd)) {
+                return fr;
+            }
+        }
+        return nullptr;
+    };
+    auto findText = [](const CommandBuffer& cmds) -> const DrawTextCommand* {
+        for (const auto& cmd : cmds) {
+            if (const auto* dt = std::get_if<DrawTextCommand>(&cmd)) {
+                return dt;
+            }
+        }
+        return nullptr;
+    };
+
+    const Color focusBorder = Color::FromRGBA8(50, 140, 240, 255);
+
+    // 1) Button
+    {
+        Application app;
+        Window& window = app.Create("ECDI_T49_10_Btn", 400, 300, CreateDefaultRenderServices());
+        auto btnPtr = std::make_unique<Button>("OK");
+        btnPtr->SetSize(100, 32);
+        btnPtr->SetStyle(ButtonStyleOverride{ .border = focusBorder });
+        Button* btn = btnPtr.get();
+        window.GetRootWidget().AddChild(std::move(btnPtr));
+
+        auto paintCmds = [btn]() {
+            RecordingBackend measurer;
+            CommandBuffer cmds;
+            PaintContext ctx(cmds, measurer);
+            btn->Paint(ctx, 0, 0);
+            return cmds;
+        };
+
+        AnimationManager& anim = window.GetAnimationManager();
+        window.SetFocusedWidget(btn);
+        anim.Tick(std::chrono::milliseconds(200));
+        EXPECT_TRUE(findFocusRect(paintCmds()) != nullptr);
+
+        // true -> false 中间帧仍发射半透明 DrawFocusRect（证明绘制侧硬门控已移除）
+        btn->SetShowFocusRect(false);
+        anim.Tick(std::chrono::milliseconds(75));
+        {
+            const CommandBuffer cmds = paintCmds();
+            const DrawFocusRectCommand* fr = findFocusRect(cmds);
+            EXPECT_TRUE(fr != nullptr);
+            if (fr) {
+                EXPECT_TRUE(fr->color.a > 0.01f && fr->color.a < 0.99f);
+            }
+        }
+
+        anim.Tick(std::chrono::milliseconds(150));
+        EXPECT_TRUE(findFocusRect(paintCmds()) == nullptr);
+        EXPECT_FALSE(anim.HasActive());
+
+        // false -> true 中间帧恢复淡入
+        btn->SetShowFocusRect(true);
+        anim.Tick(std::chrono::milliseconds(75));
+        {
+            const CommandBuffer cmds = paintCmds();
+            const DrawFocusRectCommand* fr = findFocusRect(cmds);
+            EXPECT_TRUE(fr != nullptr);
+            if (fr) {
+                EXPECT_TRUE(fr->color.a > 0.01f && fr->color.a < 0.99f);
+            }
+        }
+
+        // 交错切换无旧目标回写
+        btn->SetShowFocusRect(false);
+        anim.Tick(std::chrono::milliseconds(50));
+        btn->SetShowFocusRect(true);
+        anim.Tick(std::chrono::milliseconds(200));
+        {
+            const CommandBuffer cmds = paintCmds();
+            const DrawFocusRectCommand* fr = findFocusRect(cmds);
+            EXPECT_TRUE(fr != nullptr);
+            if (fr) {
+                EXPECT_NEAR(fr->color.a, 1.0f, 0.01f);
+            }
+        }
+        EXPECT_TRUE(btn->HasFocus());
+        window.Release();
+    }
+
+    // 2) TextBox（同步校验文本内缩 pos.x 不受开关影响）
+    {
+        Application app;
+        Window& window = app.Create("ECDI_T49_10_TB", 400, 300, CreateDefaultRenderServices());
+        auto tbPtr = std::make_unique<TextBox>();
+        tbPtr->SetSize(160, 32);
+        tbPtr->SetStyle(TextBoxStyleOverride{ .border = focusBorder });
+        tbPtr->SetText("Hello");
+        TextBox* tb = tbPtr.get();
+        window.GetRootWidget().AddChild(std::move(tbPtr));
+
+        auto paintCmds = [tb]() {
+            RecordingBackend measurer;
+            CommandBuffer cmds;
+            PaintContext ctx(cmds, measurer);
+            tb->Paint(ctx, 0, 0);
+            return cmds;
+        };
+
+        AnimationManager& anim = window.GetAnimationManager();
+        window.SetFocusedWidget(tb);
+        anim.Tick(std::chrono::milliseconds(200));
+        const CommandBuffer baseCmds = paintCmds();
+        EXPECT_TRUE(findFocusRect(baseCmds) != nullptr);
+        const DrawTextCommand* baseText = findText(baseCmds);
+        EXPECT_TRUE(baseText != nullptr);
+        const float baseTextX = baseText ? baseText->pos.x : 0.0f;
+
+        tb->SetShowFocusRect(false);
+        anim.Tick(std::chrono::milliseconds(75));
+        {
+            const CommandBuffer cmds = paintCmds();
+            const DrawFocusRectCommand* fr = findFocusRect(cmds);
+            EXPECT_TRUE(fr != nullptr);
+            if (fr) {
+                EXPECT_TRUE(fr->color.a > 0.01f && fr->color.a < 0.99f);
+            }
+            const DrawTextCommand* dt = findText(cmds);
+            EXPECT_TRUE(dt != nullptr);
+            if (dt) {
+                EXPECT_NEAR(dt->pos.x, baseTextX, 0.01f);
+            }
+        }
+
+        anim.Tick(std::chrono::milliseconds(150));
+        EXPECT_TRUE(findFocusRect(paintCmds()) == nullptr);
+        EXPECT_FALSE(anim.HasActive());
+
+        tb->SetShowFocusRect(true);
+        anim.Tick(std::chrono::milliseconds(75));
+        {
+            const CommandBuffer cmds = paintCmds();
+            const DrawFocusRectCommand* fr = findFocusRect(cmds);
+            EXPECT_TRUE(fr != nullptr);
+            if (fr) {
+                EXPECT_TRUE(fr->color.a > 0.01f && fr->color.a < 0.99f);
+            }
+        }
+
+        tb->SetShowFocusRect(false);
+        anim.Tick(std::chrono::milliseconds(50));
+        tb->SetShowFocusRect(true);
+        anim.Tick(std::chrono::milliseconds(200));
+        {
+            const CommandBuffer cmds = paintCmds();
+            const DrawFocusRectCommand* fr = findFocusRect(cmds);
+            EXPECT_TRUE(fr != nullptr);
+            if (fr) {
+                EXPECT_NEAR(fr->color.a, 1.0f, 0.01f);
+            }
+            const DrawTextCommand* dt = findText(cmds);
+            EXPECT_TRUE(dt != nullptr);
+            if (dt) {
+                EXPECT_NEAR(dt->pos.x, baseTextX, 0.01f);
+            }
+        }
+        EXPECT_TRUE(tb->HasFocus());
+        window.Release();
+    }
+}
+
 void ECDI::Test::RegisterWidgetTests()
 {
     GetTestRegistry().Add("Widget.PanelPaint", &TestPanelPaint);
@@ -3637,4 +3854,7 @@ void ECDI::Test::RegisterWidgetTests()
     GetTestRegistry().Add("TextWidget.SpanBackgroundMixedLineBoxOrder",&Test48SpanBackgroundMixedLineBoxOrder);  // T48-2
     GetTestRegistry().Add("TextWidget.SpanBackgroundZeroWhenUnset",    &Test48SpanBackgroundZeroWhenUnset);      // T48-3
     GetTestRegistry().Add("TextWidget.SpanBackgroundCacheRefresh",     &Test48SpanBackgroundCacheRefresh);       // T48-6
+    // ── ★ Phase 49：焦点视觉开关契约（T49-9, T49-10）──
+    GetTestRegistry().Add("Widget.ShowFocusRectSetterContract",        &Test49ShowFocusRectSetterContract);      // T49-9
+    GetTestRegistry().Add("Widget.ButtonAndTextBoxFocusRectToggle",    &Test49ButtonAndTextBoxFocusRectToggle);  // T49-10
 }

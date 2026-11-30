@@ -149,7 +149,7 @@ protected:
 | 意图 | `virtual Size GetPreferredSize()` | 默认=当前尺寸；`TextWidget`/`TextBox` 按内容测量 override；`AutoSize()` 只在**显式调用**时把 preferred 落到 `SetSize` |
 | 可见 / 启用 | `SetVisible(bool)` / `SetEnabled(bool)` | `SetVisible` 内建 `Invalidate` + 同值守卫（**守卫是正确性要求**：`TextBox` 每帧同步滚动条显隐，无守卫会自激励重绘）；`SetEnabled` 故意不重绘——全库只用它 gate 命中 / 焦点 / 键盘，**没有控件按 disabled 变色** |
 | 事件 | `OnMouseMove/OnMouseButtonDown/OnMouseButtonUp/OnMouseWheel/OnKeyDown/OnKeyUp/OnCharInput/OnTimer/OnDropFiles/OnMouseEnter/OnMouseLeave` | 见 §9 |
-| 焦点 | `CanFocus()` / `OnFocusGained/Lost` / `HasFocus()` / `SetShowFocusRect(bool)` | `SetShowFocusRect(false)` = 保留焦点能力但去掉焦点框（Button/CheckBox/Radio/TextBox 统一门控） |
+| 焦点 | `CanFocus()` / `OnFocusGained/Lost` / `HasFocus()` / `SetShowFocusRect(bool)` | `SetShowFocusRect(false)` = 保留焦点能力但去掉焦点框（Button/CheckBox/Radio/TextBox 均由目标动画驱动，运行时切换立即重绘并 150ms 平滑过渡，无绘制侧硬门控截断） |
 | 命中 | `Widget* HitTest(x,y)`（公开） / `virtual ContainsPoint(x,y)`（protected，局部坐标） | `HitTest` 返回的控件就是事件目标（"返回即合法"契约）；但 `Panel` 恒不命中（§7.1）；禁止用 `ContainsPoint` 实现 `ClipsChildren` 门控 |
 | 坐标 | `GetAbsolutePosition()` | 父链累加（含沿途内容偏移）= **视觉位置**；鼠标事件的 `GetMouseX/Y` 是**客户区绝对坐标**，控件内一律先减它（`ScrollBar`/`TextBox` 都这么干） |
 | 裁剪 | `virtual bool ClipsChildren()`（默认 false） | true = 命中点必须落在本容器矩形内，否则不递归子树；**这是命中门控不是几何裁剪**。`ScrollView` override 为 true |
@@ -550,7 +550,7 @@ token 析构 = 标脏失效 ⇒ 回调永不打在死对象上。
 
 ```cpp
 Image img = ECDI::Decode::DecodeFile(u8"assets/logo.png");   // 或 DecodeMemory / DecodeSystemIcon
-// Image: 32bpp 预乘 BGRA top-down；width==0||height==0 ⇒ 空，DrawImage 跳过
+// Image: 32bpp 预乘 BGRA top-down；width==0||height==0 ⇒ 空，DrawImage 跳过；DrawImage(dest, img, color = Color::White()) 支持 straight RGBA 调制色
 ```
 
 失败返回空 `Image` **不抛异常**（经 Logger 记 Error）；格式由系统 WIC 决定。
@@ -612,7 +612,7 @@ private:
 ```
 
 `PaintContext` 绘制门面（`Render/PaintContext.h:22-104`）：`DrawRect / DrawText / DrawLine / DrawArc /
-DrawRoundedRect / DrawImage / PushClip / PopClip / DrawFocusRect / IsRectVisible / MeasureText / LineHeight`。
+DrawRoundedRect / DrawImage(dest, img, color=White) / PushClip / PopClip / DrawFocusRect / IsRectVisible / MeasureText / LineHeight`。
 **坐标语义 = 最终坐标零坐标逻辑**：控件算好对齐后原样传。`MeasureText` 与 `DrawText` 必须同源
 （同一个 `TextMeasurer`，经 `ctx.GetTextMeasurer()`）。
 

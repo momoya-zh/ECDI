@@ -113,6 +113,10 @@ void Radio::OnFocusLost(){
 	Invalidate();
 }
 
+void Radio::OnShowFocusRectChanged(){
+	AnimateBorderTo(GetTargetBorderColor());
+}
+
 void Radio::OnCheckedChanged(bool checked){
 	AnimateDotTo(checked ? 1.0f : 0.0f);
 }

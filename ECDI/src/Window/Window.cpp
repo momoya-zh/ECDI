@@ -52,6 +52,7 @@ namespace{
 				|| std::is_same_v<T, DrawLineCommand>
 				|| std::is_same_v<T, DrawArcCommand>
 				|| std::is_same_v<T, DrawRoundedRectCommand>
+				|| std::is_same_v<T, DrawImageCommand>
 				|| std::is_same_v<T, DrawFocusRectCommand>){
 				c.color.a *= alpha;
 			}

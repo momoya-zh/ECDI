@@ -93,6 +93,10 @@ void CheckBox::OnFocusLost(){
 	Invalidate();
 }
 
+void CheckBox::OnShowFocusRectChanged(){
+	AnimateBorderTo(GetTargetBorderColor());
+}
+
 void CheckBox::OnCheckedChanged(bool checked){
 	AnimateBackgroundTo(GetTargetBackgroundColor());
 	AnimateCheckTo(checked ? 1.0f : 0.0f);

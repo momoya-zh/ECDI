@@ -66,9 +66,12 @@ namespace ECDI {
 		void DrawRoundedRect(const Rect& rect, float cornerRadius,
 		                     const Color& color);
 
-		/// @brief 绘制图像（Phase 8：Image 值拷贝进命令——命令持有独立副本）
-		/// @param dest 目标矩形（整图映射到 dest，尺寸不同则拉伸）
-		void DrawImage(const Rect& dest, const Image& image);
+		/// @brief 绘制图像（Phase 8：Image 值拷贝进命令；Phase 49：可选 straight RGBA 调制色，默认 White）
+		/// @param dest  目标矩形（整图映射到 dest，尺寸不同则拉伸）
+		/// @param image 像素数据（32bpp premultiplied BGRA）
+		/// @param color 调制色（straight RGBA；默认 Color::White() 与原路径等价）
+		void DrawImage(const Rect& dest, const Image& image,
+		               const Color& color = Color::White());
 
 		/// @brief 裁剪入栈（Phase 8：状态命令，写入缓冲维持与绘制命令的相对顺序）
 		void PushClip(const Rect& rect);

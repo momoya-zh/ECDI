@@ -103,8 +103,8 @@ namespace ECDI {
 	void Renderer::ExecuteCommand(const DrawImageCommand& cmd, float scale)
 	{
 		// 展开转发：Image 值语义，仅读取（命令持有独立副本）；
-		// ★ **只折 `dest`**——源图像 payload **一律不动**（`image` 仍按引用传给后端，无拷贝）
-		m_backend.DrawImage(ScaleRect(cmd.dest, scale), cmd.image);
+		// ★ **只折 `dest`**——源图像 payload 与 `color` **一律不随 DPI 缩放**（`image` 仍按引用传给后端，无拷贝）
+		m_backend.DrawImage(ScaleRect(cmd.dest, scale), cmd.image, cmd.color);
 	}
 
 	void Renderer::ExecuteCommand(const PushClipCommand& cmd, float scale)

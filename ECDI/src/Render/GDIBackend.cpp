@@ -1272,21 +1272,29 @@ void GDIBackend::DrawRoundedRectLegacy(const Rect& rect, float cornerRadius,
 	DeleteObject(brush);
 }
 
-void GDIBackend::DrawImage(const Rect& dest, const Image& image)
+void GDIBackend::DrawImage(const Rect& dest, const Image& image, const Color& color)
 {
 	// ★ 审计 #62 / H3：图像可用性守卫**收敛到共享契约件**（`Render/BackendContract.h`）。
-	//   修复前本处**自己写了一套**（下面原注释保留），而 `GLRenderer::DrawImage` **一套都没有**
-	//   ⇒ 同一命令「GDI 安全 no-op / GL 越界读」——**后端决定内存安全**（§7.2 唯一的内存安全问题）。
-	//   ⇒ 现在两端**调用同一个符号**（`BackendContract::ImageIsDrawable`）：
-	//     判据只有一份实现，结构上不可能漂移（这比"两端各写一条等价断言"更强——审计 §7.2
-	//     原建议"抽成共享可测断言"，实测后收窄为「**共享代码优先**」）。
-	//   ★ 原注释（保留作语义溯源）：空图像 no-op（width == 0 || height == 0 → 不绘制，
-	//     契约层确定边界）+ 契约防御：stride >= width*4 且 pixels >= stride*height（§3.1）
-	//     ——不满足 = 数据损坏，跳过。
 	if (!BackendContract::ImageIsDrawable(image))
 	{
 		return;
 	}
+
+	// Phase 49（D49-1A）：先逐分量 Clamp 到 [0,1] 再量化，严禁乘后 Clamp
+	const auto ToByte = [](float v) -> BYTE
+	{
+		const float clamped = std::clamp(v, 0.0f, 1.0f);
+		return static_cast<BYTE>(clamped * 255.0f + 0.5f);
+	};
+	const BYTE aByte = ToByte(color.a);
+	// C49-11 语义定义：aByte == 0 时不建临时 DIB、不触碰背景缓冲、也不触发尾部修扫
+	if (aByte == 0)
+	{
+		return;
+	}
+	const BYTE rByte = ToByte(color.r);
+	const BYTE gByte = ToByte(color.g);
+	const BYTE bByte = ToByte(color.b);
 
 	const int width = image.width;
 	const int height = image.height;
@@ -1314,23 +1322,46 @@ void GDIBackend::DrawImage(const Rect& dest, const Image& image)
 		return;
 	}
 
-	// 逐行拷贝：按 row*stride 定位（§8.3 不能整体 memcpy——stride 可能大于 width*4）
 	const int dibStride = width * 4;
 	BYTE* dst = static_cast<BYTE*>(dibBits);
-	for (int row = 0; row < height; ++row)
+	const bool isRgbIdentity = (rByte == 255 && gByte == 255 && bByte == 255);
+	if (isRgbIdentity)
 	{
-		memcpy(dst + static_cast<size_t>(row) * dibStride,
-		       image.pixels.data() + static_cast<size_t>(row) * image.stride,
-		       static_cast<size_t>(dibStride));
+		// 快路径（默认 White 与浮层纯 alpha 淡入/淡出）：维持逐行 memcpy，零额外像素循环
+		for (int row = 0; row < height; ++row)
+		{
+			memcpy(dst + static_cast<size_t>(row) * dibStride,
+			       image.pixels.data() + static_cast<size_t>(row) * image.stride,
+			       static_cast<size_t>(dibStride));
+		}
+	}
+	else
+	{
+		// RGB 调制路径：仅写临时 DIB（绝不触碰 image.pixels），A 通道原样保留，保预乘合法性
+		const auto ScaleChannel = [](BYTE src, BYTE factor) -> BYTE
+		{
+			return static_cast<BYTE>((static_cast<unsigned>(src) * factor + 127u) / 255u);
+		};
+		for (int row = 0; row < height; ++row)
+		{
+			const BYTE* srcRow = image.pixels.data() + static_cast<size_t>(row) * image.stride;
+			BYTE* dstRow = dst + static_cast<size_t>(row) * dibStride;
+			for (int x = 0; x < width; ++x)
+			{
+				dstRow[x * 4 + 0] = ScaleChannel(srcRow[x * 4 + 0], bByte);
+				dstRow[x * 4 + 1] = ScaleChannel(srcRow[x * 4 + 1], gByte);
+				dstRow[x * 4 + 2] = ScaleChannel(srcRow[x * 4 + 2], rByte);
+				dstRow[x * 4 + 3] = srcRow[x * 4 + 3];
+			}
+		}
 	}
 
 	HBITMAP oldBitmap = static_cast<HBITMAP>(SelectObject(dibDC, dibBitmap));
 
-	// AlphaBlend（msimg32）：AC_SRC_OVER + AC_SRC_ALPHA = 源含 premultiplied alpha（§8.3）
-	// dest 为拉伸语义：整图映射到 dest 矩形
+	// AlphaBlend（msimg32）：源 RGB 按 SCA/255 缩放，目标项混合系数为 1 - (srcA / 255) · (SCA / 255)
 	BLENDFUNCTION blend{};
 	blend.BlendOp = AC_SRC_OVER;
-	blend.SourceConstantAlpha = 255;
+	blend.SourceConstantAlpha = aByte;
 	blend.AlphaFormat = AC_SRC_ALPHA;
 	const PixelBox box = ToPixelBox(dest);
 	AlphaBlend(m_memoryDC,
@@ -1342,9 +1373,7 @@ void GDIBackend::DrawImage(const Rect& dest, const Image& image)
 	DeleteObject(dibBitmap);
 	DeleteDC(dibDC);
 
-	// ── Phase 32 批三（K④）：图像哨兵修补——首版把合成结果按不透明呈现（**已知限制
-	// #56**：半透明图像像素先与清屏色合成再整体盖上，与「按源 alpha 与材质合成」不等价；
-	// 底线 = 禁把整矩形无差别 A=255——哨兵扫描天然尊重「恰好等于清屏色」的像素）────
+	// 非早退路径末尾的 FixupSentinelFrosted（m_backdropActual != BackdropMode::None）保持不变
 	if (m_backdropActual != BackdropMode::None)
 	{
 		RECT destRect{};

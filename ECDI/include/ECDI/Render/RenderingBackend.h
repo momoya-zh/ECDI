@@ -118,10 +118,12 @@ class PlatformRenderContext;   // 前置声明（Initialize 参数 const&——�
 		virtual void DrawRoundedRect(const Rect& rect, float cornerRadius,
 		                             const Color& color) = 0;
 
-		/// @brief 绘制图像（Phase 8，详细设计 §8.3）
+		/// @brief 绘制图像（Phase 8，详细设计 §8.3；Phase 49 追加 straight RGBA 调制色）
 		/// @param dest  目标矩形（整图映射到 dest，尺寸不同则拉伸——值语义，仅读取）
 		/// @param image 像素数据（32bpp premultiplied BGRA；空图像不绘制）
-		virtual void DrawImage(const Rect& dest, const Image& image) = 0;
+		/// @param color straight RGBA 调制色（消费前须逐分量 Clamp 到 [0,1] 并作用于预乘像素）
+		virtual void DrawImage(const Rect& dest, const Image& image,
+		                       const Color& color) = 0;
 
 		/// @brief 裁剪入栈（Phase 8，状态命令——无像素输出）
 		/// @param rect 裁剪矩形（与当前裁剪区求交；后续绘制命令受其约束）

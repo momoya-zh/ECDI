@@ -21,7 +21,7 @@ ECDI is a **teaching-first** framework: it exists so that anyone can learn how a
 
 ## Why ECDI
 
-Most hobby GUI projects stop at "a window with buttons". ECDI is built the way a real framework is built: strict layering, platform abstraction, a self-hosted test suite, and a library-first build — with every design decision documented (`docs/`, 229 design documents in Chinese).
+Most hobby GUI projects stop at "a window with buttons". ECDI is built the way a real framework is built: strict layering, platform abstraction, a self-hosted test suite, and a library-first build — with every design decision documented (`docs/`, 233 design documents in Chinese).
 
 ## How this was built
 
@@ -63,7 +63,7 @@ Widget ──▶ PaintContext ──▶ CommandBuffer ──▶ Renderer ──�
 - **Overlay & Popups**: window-level dual-tree topology with dedicated `m_overlayRoot` and three layered panels (Normal, Modal, Tooltip); escapes ancestor container clipping; Light Dismiss (outside-click auto-dismiss with pass-through / consume policies), ESC key handling, modal focus trap with previous-focus restoration, and Flip-then-Clamp anchor tracking with de-tree detection
 - **Window geometry & material**: runtime bounds (`SetBounds` / `GetBounds`, request semantics -- the read-back value is authoritative), minimum size, and a frosted backdrop (`SetWindowBackdrop`, Acrylic with a documented degraded fallback)
 - **Shell integration**: tray icon (application-level — lives on `PlatformApplication`, not on any `Window`, so closing/rebuilding every window leaves it intact) with a native popup menu, plus window-level file drop (`WM_DROPFILES` → UTF-8 path list; the `HDROP` is released before the event is emitted). Both stay behind platform seams — the public API exposes no Win32 types.
-- **Testing**: self-hosted test framework (638 cases as of 2026-11-18, zero dependencies) with a recording backend for paint assertions
+- **Testing**: self-hosted test framework (664 cases as of 2026-11-30, zero dependencies) with a recording backend for paint assertions
 
 ## Build
 
@@ -90,7 +90,7 @@ Targets:
 | Target | Type | Description |
 |---|---|---|
 | `ECDI` | static library | The framework (`include/ECDI/*.h` — 102 public headers; internal implementation lives in `src/`) |
-| `ecdi_tests` | executable | Self-hosted test suite — 638 cases (2026-11-18), zero dependencies |
+| `ecdi_tests` | executable | Self-hosted test suite — 664 cases (2026-11-30), zero dependencies |
 | `modelprobe` | executable | ModelProbe — a real tool built on ECDI (see below) |
 | `visualtest` | executable | Side-by-side visual check for image decoding (Phase 11) |
 | `ecdi_public_header_test` | test | Self-containment check: every public header compiled as an independent TU (opt-in via `--target`) |
@@ -162,7 +162,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 ECDI/       framework sources (include/ = 102 public headers, src/ = implementation + tests)
 examples/   consumers: ModelProbe (real tool), MinimalApp (library-ization smoke test), VisualTest; DesktopNest (desktop organizer -- app-side M1: requirements v1.1 review passed, preliminary design v1.3 (all five open questions settled) and detailed design v1.3 filed 2026-10-09 -- three documents in place, three review rounds absorbed, ready for implementation)
 probe-go/   Go backend embedded into ModelProbe as an RC resource
-docs/       usage.md (API / usage guide, how to use the framework) + dev/ (228 design documents: requirements → preliminary → detailed, per phase; 229 total incl. usage.md)
+docs/       usage.md (API / usage guide, how to use the framework) + dev/ (232 design documents: requirements → preliminary → detailed, per phase; 233 total incl. usage.md)
 ```
 
 📚 **Design documents** (Chinese): [docs/dev/README.md](docs/dev/README.md) — full index of phase-by-phase design docs, development progress, and technical-debt ledger.
@@ -217,6 +217,7 @@ Detailed design triads, verification logs, and decision histories live in [docs/
 | **45** | **Styled spans expressiveness**: `Font::italic`, `SpanStyle::italic` / `size`, `TextMeasurer::Ascent`, per-line max line box & shared baseline (#89, API +3 fields + 1 virtual) | ✅ Closed 2026-11-09 (608 tests) |
 | **46** | **GL/FreeType font parity**: synthetic bold (`w>=551`, `ydelta=0`, `ceil(65536/x_ppem)`, 0.0000 max ratio diff 12..32px) + synthetic oblique (`>=1.2px`, `B->O`) + `FontEngine` single-pass lazy `FT_Get_Sfnt_Name` Chinese family lookup (~96-103ms) (#94, folding #69 / L45-1 / C36-4) | ✅ Closed 2026-11-15 (622 tests, headers 102, Batch 0/1/2 implemented; MinGW & Clang verified) |
 | **47** | **GL rendering cache & automated verification**: `GLGlyphAtlas` paged expansion/LRU eviction, `DrawImage` 128-bit payload hash LRU texture cache, headless/offscreen WGL pixel verification (`#95`, closing `#75` ③) | ✅ Completed 2026-11-16 (`Batch 0–2` landed across 6 internal/test files; 631 cases, 102 public headers, verified on MinGW & Clang) |
+| **49** | **Overlay transition & focus-visual runtime consistency**: `DrawImage` straight-RGBA modulation across GDI/GL & overlay fade, visual-only slide / stable-hit contract, `Widget::SetShowFocusRect` Template Method + four-widget retargeting (`D49-5a`), cross-repo `PaintProbe` | ✅ Closed 2026-11-30 (664 tests, 102 public headers, verified on MinGW / Clang / MSVC) |
 
 ## License
 

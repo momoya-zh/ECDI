@@ -280,6 +280,10 @@ void TextBox::OnFocusLost(){
 	}
 }
 
+void TextBox::OnShowFocusRectChanged(){
+	AnimateFocusTo((HasFocus() && ShowFocusRect()) ? 1.0f : 0.0f);
+}
+
 void TextBox::AnimateFocusTo(float target){
 	Window* window = GetWindow();
 	if (std::fabs(target - m_displayedFocusAlpha) < 0.001f){
@@ -1563,7 +1567,7 @@ void TextBox::OnPaint(PaintContext& ctx, int x, int y){
 
 	// 2. 焦点框（点线——ShowFocusRect 开关默认显示；颜色来自 Style.border 单一真相；
 	// 透明度随 m_displayedFocusAlpha 淡入/淡出）
-	if (m_displayedFocusAlpha > 0.001f && ShowFocusRect()){
+	if (m_displayedFocusAlpha > 0.001f){
 
 		Color focusColor = m_style.border.value;
 		focusColor.a *= m_displayedFocusAlpha;

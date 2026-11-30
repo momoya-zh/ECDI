@@ -193,6 +193,7 @@ protected:
 
 	void OnFocusGained() override;              // 显示光标
 	void OnFocusLost() override;                // 隐藏光标
+	void OnShowFocusRectChanged() override;     // 焦点框视觉开关重定目标（Phase 49）
 	void OnMouseButtonDown(const MouseButtonDownEvent&) override;   // 点击定位 + 拖选锚点（5.5.1.4/5.5.2）+ 双击选词（8.5.2）
 	void OnMouseMove(const MouseMoveEvent&) override;               // 拖选扩展 active 端（5.5.2）
 	void OnMouseWheel(const MouseWheelEvent&) override;             // 垂直滚动（8.5.2）

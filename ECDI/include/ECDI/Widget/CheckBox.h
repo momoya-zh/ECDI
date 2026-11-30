@@ -35,6 +35,7 @@ protected:
 
 	void OnFocusGained() override;
 	void OnFocusLost() override;
+	void OnShowFocusRectChanged() override;
 	void OnCheckedChanged(bool checked) override;
 
 	void OnPaint(PaintContext& ctx, int x, int y) override;

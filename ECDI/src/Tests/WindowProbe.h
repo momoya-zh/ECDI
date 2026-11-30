@@ -52,11 +52,14 @@ struct WindowProbe {
 
 	Window* window = nullptr;   ///< 非拥有（所有权归 Application）
 
+	RecordingBackend* recorder = nullptr;   ///< 非拥有（所有权归 RenderServices/Window；T49-2 命令观测用）
+
 	HWND hwnd = nullptr;        ///< 平台窗口句柄（FindWindowW 取——region 判据的观测面）
 
 	explicit WindowProbe(const char* title) {
 
 		auto recorderOwned = std::make_unique<RecordingBackend>();
+		recorder = recorderOwned.get();
 		RenderServices services{
 			std::move(recorderOwned),
 			std::make_unique<RecordingBackend>()   // 测量占位（本组不断言测量）

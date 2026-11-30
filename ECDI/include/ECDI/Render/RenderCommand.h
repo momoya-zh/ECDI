@@ -71,8 +71,9 @@ namespace ECDI {
 	/// 空图像（width==0 || height==0）不产生绘制；仅读取 Image，不持有引用。
 	struct DrawImageCommand
 	{
-		Rect dest;   ///< 目标矩形（整个源图像映射到此矩形，尺寸不同则拉伸）
-		Image image; ///< 像素数据值拷贝（32bpp premultiplied BGRA）
+		Rect dest;                    ///< 目标矩形（整个源图像映射到此矩形，尺寸不同则拉伸）
+		Image image;                  ///< 像素数据值拷贝（32bpp premultiplied BGRA）
+		Color color = Color::White(); ///< 非预乘（straight）RGBA 调制色；White 为恒等值
 	};
 
 	/// @brief 裁剪入栈命令（状态命令，Phase 8）

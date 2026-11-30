@@ -72,7 +72,7 @@ public:
 	             float width, const Color& color) override;
 	void DrawRoundedRect(const Rect& rect, float cornerRadius,
 	                     const Color& color) override;
-	void DrawImage(const Rect& dest, const Image& image) override;
+	void DrawImage(const Rect& dest, const Image& image, const Color& color) override;
 	void PushClip(const Rect& rect) override;
 	void PopClip() override;
 	void DrawFocusRect(const Rect& rect, float cornerRadius, const Color& color) override;

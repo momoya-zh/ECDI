@@ -3,12 +3,14 @@
 #include "WindowProbe.h"
 
 #include "ECDI/Application/Application.h"
+#include "ECDI/Core/Image.h"
 #include "ECDI/EventSystem/Input/KeyBoard/KeyCode.h"
 #include "ECDI/EventSystem/Input/KeyBoard/KeyDownEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonDownEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonUpEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseMoveEvent.h"
 #include "ECDI/Layout/VerticalLayout.h"
+#include "ECDI/Render/PaintContext.h"
 #include "ECDI/Widget/Button.h"
 #include "ECDI/Widget/Panel.h"
 #include "ECDI/Widget/ScrollView.h"
@@ -846,6 +848,238 @@ void TestOverlayShowAndHideTransition() {
 	window.Release();
 }
 
+// ── Phase 49 T49-2：浮层图片与其它图元同步淡出 + 区间隔离 + 叠乘 ─────────
+void Test49OverlayImageFadeSyncAndIsolation() {
+	Image img;
+	img.width = 4;
+	img.height = 4;
+	img.stride = 16;
+	img.pixels.assign(64, 255);
+
+	class MainImageWidget : public Widget {
+	public:
+		explicit MainImageWidget(Image image) : m_image(std::move(image)) {}
+	protected:
+		void OnPaint(PaintContext& ctx, int x, int y) override {
+			ctx.DrawImage(Rect{ static_cast<float>(x), static_cast<float>(y), 20.0f, 20.0f }, m_image);
+		}
+	private:
+		Image m_image;
+	};
+
+	class OverlayImageWidget : public Widget {
+	public:
+		explicit OverlayImageWidget(Image image) : m_image(std::move(image)) {}
+	protected:
+		void OnPaint(PaintContext& ctx, int x, int y) override {
+			ctx.DrawRect(Rect{ static_cast<float>(x), static_cast<float>(y), 80.0f, 40.0f },
+			             Color{ 0.2f, 0.4f, 0.6f, 1.0f });
+			ctx.DrawImage(Rect{ static_cast<float>(x) + 5.0f, static_cast<float>(y) + 5.0f, 16.0f, 16.0f },
+			              m_image);
+			ctx.DrawImage(Rect{ static_cast<float>(x) + 30.0f, static_cast<float>(y) + 5.0f, 24.0f, 16.0f },
+			              m_image, Color{ 1.0f, 1.0f, 1.0f, 0.5f });
+		}
+	private:
+		Image m_image;
+	};
+
+	WindowProbe probe("ECDI_T49_2");
+	EXPECT_TRUE(probe.recorder != nullptr);
+
+	auto mainW = std::make_unique<MainImageWidget>(img);
+	mainW->SetPosition(10, 10);
+	mainW->SetSize(40, 40);
+	probe.window->GetRootWidget().AddChild(std::move(mainW));
+
+	probe.ShowAndSettle();   // 硬约束：ShowOverlay 必须在 ShowAndSettle 之后
+
+	auto ovW = std::make_unique<OverlayImageWidget>(img);
+	ovW->SetPosition(100, 50);
+	ovW->SetSize(120, 60);
+
+	OverlayOptions opt;
+	opt.layer = OverlayLayer::Normal;
+	opt.animate = true;
+	EXPECT_TRUE(probe.window->ShowOverlay(std::move(ovW), opt));
+
+	probe.window->GetAnimationManager().Tick(std::chrono::milliseconds(75));
+	probe.recorder->draws.clear();
+	probe.recorder->imageCalls.clear();
+	probe.window->Invalidate();
+	{
+		MSG msg{};
+		if (::PeekMessageW(&msg, nullptr, WM_PAINT, WM_PAINT, PM_REMOVE)) {
+			::TranslateMessage(&msg);
+			::DispatchMessageW(&msg);
+		}
+	}
+
+	const float scale = probe.window->GetDpiScale();
+	auto rectMatch = [scale](const Rect& actual, float dx, float dy, float dw, float dh) {
+		return std::abs(actual.x - dx * scale) < 0.5f
+			&& std::abs(actual.y - dy * scale) < 0.5f
+			&& std::abs(actual.width - dw * scale) < 0.5f
+			&& std::abs(actual.height - dh * scale) < 0.5f;
+	};
+
+	int rectCount = 0;
+	float rectAlpha = -1.0f;
+	for (const auto& d : probe.recorder->draws) {
+		if (rectMatch(d.rect, 100.0f, 50.0f, 80.0f, 40.0f)
+			&& std::abs(d.color.r - 0.2f) < 0.01f
+			&& std::abs(d.color.g - 0.4f) < 0.01f
+			&& std::abs(d.color.b - 0.6f) < 0.01f) {
+			++rectCount;
+			rectAlpha = d.color.a;
+		}
+	}
+	EXPECT_EQ(rectCount, 1);
+	EXPECT_TRUE(rectAlpha > 0.001f && rectAlpha < 0.999f);
+
+	int mainCount = 0, ov1Count = 0, ov2Count = 0;
+	Color mainColor{}, ov1Color{}, ov2Color{};
+	for (const auto& ic : probe.recorder->imageCalls) {
+		if (rectMatch(ic.dest, 10.0f, 10.0f, 20.0f, 20.0f)) {
+			++mainCount;
+			mainColor = ic.color;
+		} else if (rectMatch(ic.dest, 105.0f, 55.0f, 16.0f, 16.0f)) {
+			++ov1Count;
+			ov1Color = ic.color;
+		} else if (rectMatch(ic.dest, 130.0f, 55.0f, 24.0f, 16.0f)) {
+			++ov2Count;
+			ov2Color = ic.color;
+		}
+	}
+	EXPECT_EQ(mainCount, 1);
+	EXPECT_EQ(ov1Count, 1);
+	EXPECT_EQ(ov2Count, 1);
+
+	EXPECT_NEAR(ov1Color.a, rectAlpha, 1e-4f);
+	EXPECT_NEAR(ov2Color.a, 0.5f * rectAlpha, 1e-4f);
+	EXPECT_TRUE(mainColor == Color::White());
+}
+
+// ── Phase 49 T49-5：打开滑移期间稳定位置可命中、瞬时-only 条带 y-1 不命中 ──
+void Test49OverlaySlideStableHitContract() {
+	TestApp app;
+	auto& window = app.Create("ECDI_T49_5", 800, 600);
+
+	auto anchor = std::make_unique<Button>("Anchor");
+	anchor->SetPosition(50, 50);
+	anchor->SetSize(100, 30);
+	Button* anchorRaw = anchor.get();
+	window.GetRootWidget().AddChild(std::move(anchor));
+
+	auto ovPanel = std::make_unique<Panel>();
+	ovPanel->SetSize(120, 40);
+	auto ovBtn = std::make_unique<Button>("OvBtn");
+	ovBtn->SetPosition(0, 0);
+	ovBtn->SetSize(120, 40);
+	Button* ovBtnRaw = ovBtn.get();
+	ovPanel->AddChild(std::move(ovBtn));
+	Panel* ovRaw = ovPanel.get();
+
+	OverlayOptions opt;
+	opt.layer = OverlayLayer::Normal;
+	opt.anchorWidget = anchorRaw;
+	opt.placement = AnchorPlacement::Below;
+	opt.animate = true;
+	EXPECT_TRUE(window.ShowOverlay(std::move(ovPanel), opt));
+
+	const int x = static_cast<int>(ovRaw->GetX());
+	const int y = static_cast<int>(ovRaw->GetY());
+	const int w = static_cast<int>(ovRaw->GetWidth());
+	const int h = static_cast<int>(ovRaw->GetHeight());
+	EXPECT_EQ(x, 50);
+	EXPECT_EQ(y, 80);
+	EXPECT_EQ(w, 120);
+	EXPECT_EQ(h, 40);
+
+	// 不泵消息硬约束：直接推进 75ms 并探测 HitTestWindow
+	window.GetAnimationManager().Tick(std::chrono::milliseconds(75));
+
+	EXPECT_EQ(app.FindTargetWidget(window, x + 60, y + h - 1), ovBtnRaw);
+	Widget* transientHit = app.FindTargetWidget(window, x + 60, y - 1);
+	EXPECT_TRUE(transientHit != ovBtnRaw);
+	EXPECT_EQ(transientHit, anchorRaw);
+
+	EXPECT_EQ(static_cast<int>(ovRaw->GetX()), x);
+	EXPECT_EQ(static_cast<int>(ovRaw->GetY()), y);
+	EXPECT_EQ(static_cast<int>(ovRaw->GetWidth()), w);
+	EXPECT_EQ(static_cast<int>(ovRaw->GetHeight()), h);
+	EXPECT_FALSE(ovRaw->NeedsLayout());
+
+	window.Release();
+}
+
+// ── Phase 49 T49-6：HideOverlay 同帧失去输入资格（Normal 回落主树 / Modal 解除阻断）──
+void Test49OverlayClosingImmediateInputLoss() {
+	TestApp app;
+	auto& window = app.Create("ECDI_T49_6", 800, 600);
+
+	auto mainBtn = std::make_unique<Button>("Main");
+	mainBtn->SetPosition(100, 100);
+	mainBtn->SetSize(80, 30);
+	Button* mainBtnRaw = mainBtn.get();
+	window.GetRootWidget().AddChild(std::move(mainBtn));
+
+	// 1) Normal 浮层
+	bool normalClosed = false;
+	auto normalPanel = std::make_unique<Panel>();
+	normalPanel->SetPosition(80, 80);
+	normalPanel->SetSize(160, 80);
+	auto normalOvBtn = std::make_unique<Button>("OvNormal");
+	normalOvBtn->SetPosition(0, 0);
+	normalOvBtn->SetSize(160, 80);
+	Button* normalOvBtnRaw = normalOvBtn.get();
+	normalPanel->AddChild(std::move(normalOvBtn));
+	Panel* normalRaw = normalPanel.get();
+
+	OverlayOptions normalOpt;
+	normalOpt.layer = OverlayLayer::Normal;
+	normalOpt.animate = true;
+	normalOpt.onClosed = [&]{ normalClosed = true; };
+	EXPECT_TRUE(window.ShowOverlay(std::move(normalPanel), normalOpt));
+
+	AnimationManager& anim = window.GetAnimationManager();
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_EQ(app.FindTargetWidget(window, 140, 115), normalOvBtnRaw);   // 关闭前对照
+
+	EXPECT_TRUE(window.HideOverlay(normalRaw));
+	EXPECT_FALSE(window.HasActiveOverlay());
+	EXPECT_EQ(app.FindTargetWidget(window, 140, 115), mainBtnRaw);
+	EXPECT_FALSE(normalClosed);
+
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_TRUE(normalClosed);
+
+	// 2) Modal 浮层（纯 Panel 恒不命中，检验 hasActiveModal 全局阻断在关闭同帧解除）
+	bool modalClosed = false;
+	auto modalPanel = std::make_unique<Panel>();
+	modalPanel->SetPosition(80, 80);
+	modalPanel->SetSize(160, 80);
+	Panel* modalRaw = modalPanel.get();
+
+	OverlayOptions modalOpt;
+	modalOpt.layer = OverlayLayer::Modal;
+	modalOpt.animate = true;
+	modalOpt.onClosed = [&]{ modalClosed = true; };
+	EXPECT_TRUE(window.ShowOverlay(std::move(modalPanel), modalOpt));
+
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_TRUE(app.FindTargetWidget(window, 140, 115) == nullptr);   // 关闭前对照：Modal 全局阻断
+
+	EXPECT_TRUE(window.HideOverlay(modalRaw));
+	EXPECT_FALSE(window.HasActiveOverlay());
+	EXPECT_EQ(app.FindTargetWidget(window, 140, 115), mainBtnRaw);
+	EXPECT_FALSE(modalClosed);
+
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_TRUE(modalClosed);
+
+	window.Release();
+}
+
 } // namespace
 
 void ECDI::Test::RegisterOverlayTests() {
@@ -878,4 +1112,7 @@ void ECDI::Test::RegisterOverlayTests() {
 	GetTestRegistry().Add("Overlay.DestroyedSelfDetachedGraceful", &TestOverlayDestroyedSelfDetachedGraceful);
 	GetTestRegistry().Add("Overlay.DestroyedOwnerOverlayCascadeClose", &TestOverlayDestroyedOwnerOverlayCascadeClose);
 	GetTestRegistry().Add("Overlay.ShowAndHideTransition", &TestOverlayShowAndHideTransition);
+	GetTestRegistry().Add("Overlay.ImageFadeSyncAndIsolation", &Test49OverlayImageFadeSyncAndIsolation); // T49-2
+	GetTestRegistry().Add("Overlay.SlideStableHitContract", &Test49OverlaySlideStableHitContract);       // T49-5
+	GetTestRegistry().Add("Overlay.ClosingImmediateInputLoss", &Test49OverlayClosingImmediateInputLoss); // T49-6
 }

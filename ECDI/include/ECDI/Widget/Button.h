@@ -81,6 +81,7 @@ protected:
 
 	void OnFocusGained() override;
 	void OnFocusLost() override;
+	void OnShowFocusRectChanged() override;
 
 	/// @brief 点击虚方法（子类可 override 扩展行为；空实现）
 	/// @details 调用链：OnMouseButtonUp → RaiseClick → OnClick() + m_onClick()

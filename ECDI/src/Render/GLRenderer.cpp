@@ -636,7 +636,7 @@ void GLRenderer::DrawRoundedRect(const Rect& rect, float cornerRadius, const Col
 	TexturedQuadUV(corner.texture, corner.x, corner.y, radius, radius, x + fw - fr, y + fh - fr, fr, fr, true,  true);  // BR
 }
 
-void GLRenderer::DrawImage(const Rect& dest, const Image& image)
+void GLRenderer::DrawImage(const Rect& dest, const Image& image, const Color& color)
 {
 	// ★ 审计 L14：dest 非正尺寸**不再绘制**
 	if (dest.width <= 0.0f || dest.height <= 0.0f)
@@ -646,6 +646,16 @@ void GLRenderer::DrawImage(const Rect& dest, const Image& image)
 
 	// ★★ 审计 #62 / H3：源数据完整性守卫
 	if (!m_ready || !BackendContract::ImageIsDrawable(image))
+	{
+		return;
+	}
+
+	// Phase 49（D49-1A）：先逐分量 Clamp 到 [0,1] 再早退，严禁在纹理绑定或缓存查询之后早退
+	const float cr = std::clamp(color.r, 0.0f, 1.0f);
+	const float cg = std::clamp(color.g, 0.0f, 1.0f);
+	const float cb = std::clamp(color.b, 0.0f, 1.0f);
+	const float ca = std::clamp(color.a, 0.0f, 1.0f);
+	if (ca <= 0.0f)
 	{
 		return;
 	}
@@ -697,8 +707,9 @@ void GLRenderer::DrawImage(const Rect& dest, const Image& image)
 	}
 
 	// ★ `Image` 契约 = **premultiplied**（`Image.h`）⇒ 用 premult 混合；数据 top-down ⇒ 顶边取 v = 0
+	// ★ 预乘混合路径必须传 premultiplied 调制色 (cr*ca, cg*ca, cb*ca, ca)；严禁复用 Shade(color)
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-	glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+	glColor4f(cr * ca, cg * ca, cb * ca, ca);
 	glBegin(GL_QUADS);
 	glTexCoord2f(0.0f, 0.0f); glVertex2f(Snap(dest.x), Snap(dest.y));
 	glTexCoord2f(1.0f, 0.0f); glVertex2f(Snap(dest.x + dest.width), Snap(dest.y));

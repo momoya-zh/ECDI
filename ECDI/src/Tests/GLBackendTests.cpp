@@ -127,7 +127,7 @@ void Test26GLRendererInitFailureIsNoOp()
     renderer.DrawText(Point{ 0.0f, 12.0f }, "x", white, font);
     renderer.DrawLine(Point{ 0.0f, 0.0f }, Point{ 10.0f, 10.0f }, 1.0f, white);
     renderer.DrawRoundedRect(Rect{ 0.0f, 0.0f, 10.0f, 10.0f }, 3.0f, white);
-    renderer.DrawImage(Rect{ 0.0f, 0.0f, 10.0f, 10.0f }, Image{});
+    renderer.DrawImage(Rect{ 0.0f, 0.0f, 10.0f, 10.0f }, Image{}, Color::White());
     renderer.PushClip(Rect{ 0.0f, 0.0f, 5.0f, 5.0f });
     renderer.PopClip();
     renderer.DrawFocusRect(Rect{ 0.0f, 0.0f, 10.0f, 10.0f }, 0.0f, white);
@@ -419,7 +419,7 @@ void Test47DrawImageCacheHitAndPaddingInvariance()
 
     // Frame 1：miss 并读回预乘渐变精准度
     renderer.BeginFrame(Color{ 0.0f, 0.0f, 0.0f, 1.0f });
-    renderer.DrawImage(Rect{ 10.0f, 10.0f, 32.0f, 32.0f }, grad1);
+    renderer.DrawImage(Rect{ 10.0f, 10.0f, 32.0f, 32.0f }, grad1, Color::White());
     std::vector<std::uint8_t> fb;
     int fw = 0, fh = 0;
     EXPECT_TRUE(renderer.CaptureBackbufferRGBA(fw, fh, fb));
@@ -456,7 +456,7 @@ void Test47DrawImageCacheHitAndPaddingInvariance()
     }
 
     renderer.BeginFrame(Color{ 0.0f, 0.0f, 0.0f, 1.0f });
-    renderer.DrawImage(Rect{ 10.0f, 10.0f, 32.0f, 32.0f }, grad2);
+    renderer.DrawImage(Rect{ 10.0f, 10.0f, 32.0f, 32.0f }, grad2, Color::White());
     renderer.EndFrame();
 
     EXPECT_EQ(renderer.ImageCacheMissCount(), static_cast<std::size_t>(1));
@@ -483,7 +483,7 @@ void Test47DrawImageMutationAndLruEviction()
     // ① 改写同宽高同 stride 某像素：不得命中旧缓存
     Image img = MakeSolidBgraImage(16, 16, 16 * 4, 0, 0, 255, 255);   // 红 (R=255)
     renderer.BeginFrame(Color::Black());
-    renderer.DrawImage(Rect{ 0.0f, 0.0f, 16.0f, 16.0f }, img);
+    renderer.DrawImage(Rect{ 0.0f, 0.0f, 16.0f, 16.0f }, img, Color::White());
     renderer.EndFrame();
     EXPECT_EQ(renderer.ImageCacheMissCount(), static_cast<std::size_t>(1));
 
@@ -491,7 +491,7 @@ void Test47DrawImageMutationAndLruEviction()
     std::uint8_t* p8 = img.pixels.data() + (8 * 16 + 8) * 4;
     p8[0] = 0; p8[1] = 255; p8[2] = 0; p8[3] = 255;
     renderer.BeginFrame(Color::Black());
-    renderer.DrawImage(Rect{ 0.0f, 0.0f, 16.0f, 16.0f }, img);
+    renderer.DrawImage(Rect{ 0.0f, 0.0f, 16.0f, 16.0f }, img, Color::White());
     std::vector<std::uint8_t> fb;
     int fw = 0, fh = 0;
     EXPECT_TRUE(renderer.CaptureBackbufferRGBA(fw, fh, fb));
@@ -504,8 +504,8 @@ void Test47DrawImageMutationAndLruEviction()
     const Image blueImg = MakeSolidBgraImage(16, 16, 16 * 4, 255, 0, 0, 255);
     const Image yellowImg = MakeSolidBgraImage(16, 16, 16 * 4, 0, 255, 255, 255);
     renderer.BeginFrame(Color::Black());
-    renderer.DrawImage(Rect{ 20.0f, 0.0f, 16.0f, 16.0f }, blueImg);
-    renderer.DrawImage(Rect{ 40.0f, 0.0f, 16.0f, 16.0f }, yellowImg);
+    renderer.DrawImage(Rect{ 20.0f, 0.0f, 16.0f, 16.0f }, blueImg, Color::White());
+    renderer.DrawImage(Rect{ 40.0f, 0.0f, 16.0f, 16.0f }, yellowImg, Color::White());
     renderer.EndFrame();
     EXPECT_EQ(renderer.ImageCacheEntryCount(), static_cast<std::size_t>(3));
     EXPECT_EQ(renderer.ImageCacheEvictionCount(), static_cast<std::size_t>(1));
@@ -515,8 +515,8 @@ void Test47DrawImageMutationAndLruEviction()
     const std::size_t hitsBefore = renderer.ImageCacheHitCount();
     const std::size_t evictBefore = renderer.ImageCacheEvictionCount();
     renderer.BeginFrame(Color::Black());
-    renderer.DrawImage(Rect{ 0.0f, 30.0f, 64.0f, 64.0f }, bigBypass);
-    renderer.DrawImage(Rect{ 40.0f, 0.0f, 16.0f, 16.0f }, yellowImg);   // 热项应仍命中
+    renderer.DrawImage(Rect{ 0.0f, 30.0f, 64.0f, 64.0f }, bigBypass, Color::White());
+    renderer.DrawImage(Rect{ 40.0f, 0.0f, 16.0f, 16.0f }, yellowImg, Color::White());   // 热项应仍命中
     renderer.EndFrame();
     EXPECT_EQ(renderer.ImageCacheEntryCount(), static_cast<std::size_t>(3));
     EXPECT_EQ(renderer.ImageCacheEvictionCount(), evictBefore);
@@ -785,8 +785,8 @@ void Test47WglAuditContractPixelRegressions()
     renderer.PopClip();
 
     // ③ L14：负宽高 DrawImage 不得画出镜像鬼影
-    renderer.DrawImage(Rect{ 110.0f, 10.0f, -20.0f, 20.0f }, redImg);
-    renderer.DrawImage(Rect{ 110.0f, 10.0f, 20.0f, -20.0f }, redImg);
+    renderer.DrawImage(Rect{ 110.0f, 10.0f, -20.0f, 20.0f }, redImg, Color::White());
+    renderer.DrawImage(Rect{ 110.0f, 10.0f, 20.0f, -20.0f }, redImg, Color::White());
 
     // ④ H2：.notdef 推进连续性（"测" + U+1F600 + "测"）
     renderer.DrawText(Point{ 10.0f, 70.0f }, "测\xF0\x9F\x98\x80测", Color::White(),
@@ -1008,6 +1008,78 @@ void TestGLQuantizeFloorAndTextClipCulling()
     ExpectPixelNear(fb, fw, 71, 20, 0, 0, 0, 2);
 }
 
+// ── Phase 49 T49-4：GLRenderer DrawImage 调制、先 Clamp 与缓存正交 ───────
+void Test49GLBackendDrawImageModulationAndCacheOrthogonality()
+{
+    ECDI::Test::HiddenGLWindow win(L"ECDI_T49_4", 128, 128);
+    EXPECT_TRUE(win.Hwnd() != nullptr);
+
+    auto engine = std::make_shared<FontEngine>();
+    GLRenderer renderer(engine);
+    renderer.Initialize(Win32RenderContext(win.Hwnd()));
+    if (!renderer.IsReady())
+    {
+        Logger::Log(LogLevel::Warning,
+                    L"[T49-4 guard] WGL initialization unavailable; skipping pixel assertions");
+        return;
+    }
+
+    // 32x32 premultiplied 50% 黄（B=0, G=128, R=128, A=128）
+    Image yellowImg;
+    yellowImg.width = 32;
+    yellowImg.height = 32;
+    yellowImg.stride = 32 * 4;
+    yellowImg.pixels.assign(32u * 32u * 4u, 0);
+    for (int i = 0; i < 32 * 32; ++i)
+    {
+        yellowImg.pixels[static_cast<std::size_t>(i) * 4u + 1u] = 128;
+        yellowImg.pixels[static_cast<std::size_t>(i) * 4u + 2u] = 128;
+        yellowImg.pixels[static_cast<std::size_t>(i) * 4u + 3u] = 128;
+    }
+    const std::vector<std::uint8_t> originalPixels = yellowImg.pixels;
+
+    std::vector<std::uint8_t> fb;
+    int fw = 0, fh = 0;
+    auto drawAndCapture = [&](const Color& c)
+    {
+        renderer.BeginFrame(Color::Blue());
+        renderer.DrawImage(Rect{ 16.0f, 16.0f, 32.0f, 32.0f }, yellowImg, c);
+        EXPECT_TRUE(renderer.CaptureBackbufferRGBA(fw, fh, fb));
+        renderer.EndFrame();
+    };
+
+    // Frame 1（miss）：纯 alpha 0.5（N49-5 必红点）
+    drawAndCapture(Color{ 1.0f, 1.0f, 1.0f, 0.5f });
+    ExpectPixelNear(fb, fw, 32, 32, 64, 64, 191, 3);
+
+    // Frame 2（hit）：White（N49-4b 必红点）
+    drawAndCapture(Color::White());
+    ExpectPixelNear(fb, fw, 32, 32, 128, 128, 127, 3);
+
+    // Frame 3（hit）：非 White RGB
+    drawAndCapture(Color{ 1.0f, 0.0f, 0.0f, 0.5f });
+    ExpectPixelNear(fb, fw, 32, 32, 64, 0, 191, 3);
+
+    // Frame 4（hit）：越界正值先 Clamp
+    drawAndCapture(Color{ 2.0f, 0.0f, 0.0f, 0.5f });
+    ExpectPixelNear(fb, fw, 32, 32, 64, 0, 191, 3);
+
+    // Frame 5（早退）：负数先 Clamp 归零，不触发缓存计数
+    drawAndCapture(Color{ -1.0f, 0.0f, 0.0f, -0.5f });
+    ExpectPixelNear(fb, fw, 32, 32, 0, 0, 255, 3);
+
+    EXPECT_EQ(renderer.ImageCacheMissCount(), static_cast<std::size_t>(1));
+    EXPECT_EQ(renderer.ImageCacheHitCount(), static_cast<std::size_t>(3));
+
+    // Frame 6（旁路路径）
+    renderer.SetImageCacheLimitsForTests(0, 0);
+    drawAndCapture(Color{ 1.0f, 0.0f, 0.0f, 0.5f });
+    ExpectPixelNear(fb, fw, 32, 32, 64, 0, 191, 3);
+
+    EXPECT_TRUE(yellowImg.pixels == originalPixels);   // N49-4a：源图未被改写
+    EXPECT_FALSE(renderer.CaptureBackbufferRGBA(fw, fh, fb));   // EndFrame 后读取必须失败
+}
+
 void ECDI::Test::RegisterGLBackendTests()
 {
     GetTestRegistry().Add("GLBackend.AtlasShelfAllocation", &Test26AtlasShelfAllocation);      // T26-7
@@ -1028,4 +1100,5 @@ void ECDI::Test::RegisterGLBackendTests()
     GetTestRegistry().Add("GLBackend.BackdropSurfaceClearAndBlend",          &TestGLBackdropSurfaceClearAndBlend);
     GetTestRegistry().Add("GLBackend.OversizedLineAndArcDirectRender",       &TestGLOversizedLineAndArcDirectRender);
     GetTestRegistry().Add("GLBackend.QuantizeFloorAndTextClipCulling",       &TestGLQuantizeFloorAndTextClipCulling);
+    GetTestRegistry().Add("GLBackend.DrawImageModulationAndCacheOrthogonality", &Test49GLBackendDrawImageModulationAndCacheOrthogonality); // T49-4
 }

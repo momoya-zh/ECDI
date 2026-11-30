@@ -396,6 +396,130 @@ void TestRadioStateAndFocusTransition()
     window.Release();
 }
 
+// ── Phase 49 T49-7：CheckBox 持焦期间 ShowFocusRect 交错重定目标 ─────────
+void Test49CheckBoxShowFocusRectRetarget()
+{
+    Application app;
+    Window& window = app.Create("ECDI_T49_7_CB", 400, 300, CreateDefaultRenderServices());
+
+    auto cbPtr = std::make_unique<TestableCheckBox>("CB");
+    TestableCheckBox* cb = cbPtr.get();
+    cb->SetSize(100, 24);
+
+    const Color borderNormal = Color::FromRGBA8(100, 100, 100, 255);
+    const Color borderFocus  = Color::FromRGBA8(50, 140, 240, 255);
+    const Color bgNormal     = Color::FromRGBA8(255, 255, 255, 255);
+    const Color bgChecked    = Color::FromRGBA8(40, 120, 220, 255);
+    cb->SetStyle(CheckBoxStyleOverride{
+        .border            = borderNormal,
+        .cornerRadius      = 3.0f,
+        .background        = bgNormal,
+        .checkedBackground = bgChecked,
+        .focusBorder       = borderFocus,
+    });
+    window.GetRootWidget().AddChild(std::move(cbPtr));
+
+    auto paintCmds = [cb]() {
+        RecordingBackend measurer;
+        CommandBuffer commands;
+        PaintContext ctx(commands, measurer);
+        cb->Paint(ctx, 0, 0);
+        return commands;
+    };
+
+    AnimationManager& anim = window.GetAnimationManager();
+    window.SetFocusedWidget(cb);
+    cb->SetChecked(true);
+    EXPECT_TRUE(anim.HasActive());
+
+    anim.Tick(std::chrono::milliseconds(50));
+    const float r1 = std::get<DrawRoundedRectCommand>(paintCmds()[1]).color.r;
+    EXPECT_TRUE(r1 > borderFocus.r && r1 < borderNormal.r);
+
+    cb->SetShowFocusRect(false);
+    anim.Tick(std::chrono::milliseconds(50));
+    const float r2 = std::get<DrawRoundedRectCommand>(paintCmds()[1]).color.r;
+    EXPECT_TRUE(r2 > r1 && r2 < borderNormal.r);
+
+    cb->SetShowFocusRect(true);
+    anim.Tick(std::chrono::milliseconds(50));
+    const float r3 = std::get<DrawRoundedRectCommand>(paintCmds()[1]).color.r;
+    EXPECT_TRUE(r3 < r2 && r3 > borderFocus.r);
+
+    cb->SetShowFocusRect(false);
+    anim.Tick(std::chrono::milliseconds(200));
+    EXPECT_FALSE(anim.HasActive());
+
+    const CommandBuffer finalCmds = paintCmds();
+    const auto& borderCmd = std::get<DrawRoundedRectCommand>(finalCmds[1]);
+    const auto& bgCmd     = std::get<DrawRoundedRectCommand>(finalCmds[2]);
+    const auto& lineCmd   = std::get<DrawLineCommand>(finalCmds[3]);
+    EXPECT_NEAR(borderCmd.color.r, borderNormal.r, 0.01f);
+    EXPECT_NEAR(bgCmd.color.r, bgChecked.r, 0.01f);
+    EXPECT_NEAR(lineCmd.color.a, 1.0f, 0.01f);
+
+    window.Release();
+}
+
+// ── Phase 49 T49-8：Radio 持焦期间 ShowFocusRect 交错重定目标 ────────────
+void Test49RadioShowFocusRectRetarget()
+{
+    Application app;
+    Window& window = app.Create("ECDI_T49_8_Radio", 400, 300, CreateDefaultRenderServices());
+
+    auto rPtr = std::make_unique<TestableRadio>("R");
+    TestableRadio* r = rPtr.get();
+    r->SetSize(100, 24);
+
+    const Color borderNormal = Color::FromRGBA8(100, 100, 100, 255);
+    const Color borderFocus  = Color::FromRGBA8(50, 140, 240, 255);
+    r->SetStyle(RadioStyleOverride{
+        .border      = borderNormal,
+        .focusBorder = borderFocus,
+    });
+    window.GetRootWidget().AddChild(std::move(rPtr));
+
+    auto paintCmds = [r]() {
+        RecordingBackend measurer;
+        CommandBuffer commands;
+        PaintContext ctx(commands, measurer);
+        r->Paint(ctx, 0, 0);
+        return commands;
+    };
+
+    AnimationManager& anim = window.GetAnimationManager();
+    window.SetFocusedWidget(r);
+    r->SetChecked(true);
+    EXPECT_TRUE(anim.HasActive());
+
+    anim.Tick(std::chrono::milliseconds(50));
+    const float r1 = std::get<DrawRoundedRectCommand>(paintCmds()[1]).color.r;
+    EXPECT_TRUE(r1 > borderFocus.r && r1 < borderNormal.r);
+
+    r->SetShowFocusRect(false);
+    anim.Tick(std::chrono::milliseconds(50));
+    const float r2 = std::get<DrawRoundedRectCommand>(paintCmds()[1]).color.r;
+    EXPECT_TRUE(r2 > r1 && r2 < borderNormal.r);
+
+    r->SetShowFocusRect(true);
+    anim.Tick(std::chrono::milliseconds(50));
+    const float r3 = std::get<DrawRoundedRectCommand>(paintCmds()[1]).color.r;
+    EXPECT_TRUE(r3 < r2 && r3 > borderFocus.r);
+
+    r->SetShowFocusRect(false);
+    anim.Tick(std::chrono::milliseconds(200));
+    EXPECT_FALSE(anim.HasActive());
+
+    const CommandBuffer finalCmds = paintCmds();
+    const auto& borderCmd = std::get<DrawRoundedRectCommand>(finalCmds[1]);
+    const auto& dotCmd    = std::get<DrawRoundedRectCommand>(finalCmds[3]);
+    EXPECT_NEAR(borderCmd.color.r, borderNormal.r, 0.01f);
+    EXPECT_NEAR(dotCmd.rect.width, 6.4f, 0.01f);
+    EXPECT_NEAR(dotCmd.color.a, 1.0f, 0.01f);
+
+    window.Release();
+}
+
 } // anonymous namespace
 
 void ECDI::Test::RegisterCheckBoxTests()
@@ -413,4 +537,6 @@ void ECDI::Test::RegisterCheckBoxTests()
     GetTestRegistry().Add("Radio.PaintChecked",       &TestRadioPaintChecked);
     GetTestRegistry().Add("CheckBox.StateAndFocusTransition", &TestCheckBoxStateAndFocusTransition);
     GetTestRegistry().Add("Radio.StateAndFocusTransition",    &TestRadioStateAndFocusTransition);
+    GetTestRegistry().Add("CheckBox.ShowFocusRectRetarget",   &Test49CheckBoxShowFocusRectRetarget); // T49-7
+    GetTestRegistry().Add("Radio.ShowFocusRectRetarget",      &Test49RadioShowFocusRectRetarget);    // T49-8
 }

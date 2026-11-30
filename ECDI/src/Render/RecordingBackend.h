@@ -68,7 +68,8 @@ namespace ECDI {
 		struct ImageDraw
 		{
 			Rect dest;   ///< 目标矩形（拉伸语义）
-			Image image; ///< 值拷贝（命令持有独立副本——值语义测试用）
+			Image image;                  ///< 值拷贝（命令持有独立副本——值语义测试用）
+			Color color = Color::White(); ///< 调制色（原样记录——不 Clamp、不预乘）
 		};
 
 		struct ClipOp
@@ -113,7 +114,7 @@ namespace ECDI {
 		void DrawRoundedRect(const Rect& rect, float cornerRadius,
 		                     const Color& color) override;               // Phase 8
 
-		void DrawImage(const Rect& dest, const Image& image) override;   // Phase 8（值拷贝）
+		void DrawImage(const Rect& dest, const Image& image, const Color& color) override;   // Phase 8 + 49（值拷贝）
 
 		void PushClip(const Rect& rect) override;                        // Phase 8（isPush=true）
 

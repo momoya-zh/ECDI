@@ -257,7 +257,7 @@ void TestGDIBackendAlphaBlend()
             img.pixels[i * 4 + 2] = 128;   // R（premultiplied：RGB 已乘 alpha）
             img.pixels[i * 4 + 3] = 128;   // A
         }
-        backend.DrawImage(Rect{ 50, 50, 100, 100 }, img);
+        backend.DrawImage(Rect{ 50, 50, 100, 100 }, img, Color::White());
         backend.EndFrame();
 
         // 3. EndFrame 后从窗口表面读回像素（BitBlt 已提交到窗口 DC）
@@ -781,6 +781,114 @@ void TestLongTextPrefixSurrogateRetreat()
     DestroyWindow(hwnd);
 }
 
+// ── Phase 49 T49-1：DrawImage 默认兼容与显式调制转发 ──────────────────
+void Test49DrawImageModulationDefaultAndForward()
+{
+    Image img;
+    img.width = 2;
+    img.height = 1;
+    img.stride = 8;
+    img.pixels = { 10, 20, 30, 255,  40, 50, 60, 255 };
+
+    RecordingBackend backend;
+    CommandBuffer commands;
+    PaintContext ctx(commands, backend);
+
+    ctx.DrawImage(Rect{ 10.0f, 20.0f, 30.0f, 40.0f }, img);
+    const Color customColor{ 0.5f, 0.25f, 0.75f, 0.4f };
+    ctx.DrawImage(Rect{ 50.0f, 60.0f, 10.0f, 10.0f }, img, customColor);
+
+    img.pixels[0] = 250;   // 值拷贝隔离：修改调用方源图不得影响已入缓冲命令
+
+    Renderer renderer(backend);
+    renderer.Execute(commands, 1.5f);
+
+    EXPECT_EQ(backend.imageCalls.size(), static_cast<size_t>(2));
+    if (backend.imageCalls.size() == 2)
+    {
+        EXPECT_TRUE(backend.imageCalls[0].color == Color::White());
+        EXPECT_NEAR(backend.imageCalls[0].dest.x, 15.0f, 0.01f);
+        EXPECT_NEAR(backend.imageCalls[0].dest.y, 30.0f, 0.01f);
+        EXPECT_NEAR(backend.imageCalls[0].dest.width, 45.0f, 0.01f);
+        EXPECT_NEAR(backend.imageCalls[0].dest.height, 60.0f, 0.01f);
+        EXPECT_EQ(backend.imageCalls[0].image.pixels[0], static_cast<uint8_t>(10));
+        EXPECT_TRUE(backend.imageCalls[1].color == customColor);
+    }
+}
+
+// ── Phase 49 T49-3a：GDIBackend DrawImage 调制像素等价、先 Clamp 与源图不可变 ──
+void Test49GDIBackendDrawImageModulation()
+{
+    const int screenW = GetSystemMetrics(SM_CXSCREEN);
+    const int screenH = GetSystemMetrics(SM_CYSCREEN);
+    const wchar_t* kClassName = L"ECDI_TestGDIClass";
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = kClassName;
+    if (!RegisterClassW(&wc))
+    {
+        EXPECT_EQ(GetLastError(), ERROR_CLASS_ALREADY_EXISTS);
+    }
+
+    HWND hwnd = CreateWindowExW(0, kClassName, L"ECDI_P49_GDI_Mod", WS_POPUP,
+                                screenW - 210, screenH - 210, 200, 200,
+                                nullptr, nullptr, wc.hInstance, nullptr);
+    EXPECT_TRUE(hwnd != nullptr);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+    {
+        GDIBackend backend;
+        backend.Initialize(Win32RenderContext(hwnd));
+
+        // 32x32 premultiplied 50% 黄（B=0, G=128, R=128, A=128）
+        Image yellowImg;
+        yellowImg.width = 32;
+        yellowImg.height = 32;
+        yellowImg.stride = 32 * 4;
+        yellowImg.pixels.assign(32u * 32u * 4u, 0);
+        for (int i = 0; i < 32 * 32; ++i)
+        {
+            yellowImg.pixels[static_cast<size_t>(i) * 4u + 1u] = 128;
+            yellowImg.pixels[static_cast<size_t>(i) * 4u + 2u] = 128;
+            yellowImg.pixels[static_cast<size_t>(i) * 4u + 3u] = 128;
+        }
+        const std::vector<uint8_t> originalPixels = yellowImg.pixels;
+
+        auto drawAndRead = [&](const Color& c) -> COLORREF
+        {
+            InvalidateRect(hwnd, nullptr, FALSE);   // 每轮重绘前重新标脏，避免首轮 EndPaint 后 BeginPaint 裁剪为空
+            backend.BeginFrame(Color::White());
+            backend.DrawRect(Rect{ 0.0f, 0.0f, 200.0f, 200.0f }, Color::Blue());
+            backend.DrawImage(Rect{ 50.0f, 50.0f, 100.0f, 100.0f }, yellowImg, c);
+            backend.EndFrame();
+            HDC dc = GetDC(hwnd);
+            const COLORREF px = GetPixel(dc, 100, 100);
+            ReleaseDC(hwnd, dc);
+            EXPECT_TRUE(px != CLR_INVALID);
+            return px;
+        };
+
+        auto expectRgbNear = [&](COLORREF px, int er, int eg, int eb)
+        {
+            EXPECT_TRUE(std::abs(static_cast<int>(GetRValue(px)) - er) <= 3);
+            EXPECT_TRUE(std::abs(static_cast<int>(GetGValue(px)) - eg) <= 3);
+            EXPECT_TRUE(std::abs(static_cast<int>(GetBValue(px)) - eb) <= 3);
+        };
+
+        expectRgbNear(drawAndRead(Color::White()),                  128, 128, 127);
+        expectRgbNear(drawAndRead(Color{ 1.0f, 1.0f, 1.0f, 0.5f }),  64,  64, 191);
+        expectRgbNear(drawAndRead(Color{ 1.0f, 0.0f, 0.0f, 0.5f }),  64,   0, 191);
+        expectRgbNear(drawAndRead(Color{ 2.0f, 0.0f, 0.0f, 0.5f }),  64,   0, 191);
+        expectRgbNear(drawAndRead(Color{ -1.0f, 0.0f, 0.0f, -0.5f }), 0,   0, 255);
+        expectRgbNear(drawAndRead(Color{ 1.0f, 1.0f, 1.0f, 0.0f }),   0,   0, 255);
+
+        EXPECT_TRUE(yellowImg.pixels == originalPixels);   // N49-4a：源图未被改写
+    }
+
+    DestroyWindow(hwnd);
+}
+
 } // anonymous namespace
 
 void ECDI::Test::RegisterRendererTests(){
@@ -802,4 +910,6 @@ void ECDI::Test::RegisterRendererTests(){
     GetTestRegistry().Add("Renderer.LongTextScrollClipPrefixSpan", &TestLongTextScrollClipPrefixSpan);   // Phase 32/#64（审计 H8）
     GetTestRegistry().Add("Renderer.LongTextPrefixSurrogateRetreat", &TestLongTextPrefixSurrogateRetreat);   // 审计 M18
     GetTestRegistry().Add("Renderer.ScaleLeavesBufferIntact", &TestRendererScaleLeavesBufferIntact);
+    GetTestRegistry().Add("Renderer.DrawImageModulationDefaultAndForward", &Test49DrawImageModulationDefaultAndForward); // T49-1
+    GetTestRegistry().Add("Renderer.GDIBackendDrawImageModulation",       &Test49GDIBackendDrawImageModulation);       // T49-3a
 }

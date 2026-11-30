@@ -234,6 +234,10 @@ void Button::OnFocusLost(){
 	Invalidate();
 }
 
+void Button::OnShowFocusRectChanged(){
+	AnimateFocusTo((HasFocus() && ShowFocusRect()) ? 1.0f : 0.0f);
+}
+
 void Button::AnimateFocusTo(float target){
 	Window* window = GetWindow();
 	if (std::fabs(target - m_displayedFocusAlpha) < 0.001f){
@@ -328,7 +332,7 @@ void Button::OnPaint(PaintContext& ctx,int x,int y){
 	// ② 焦点框描边（点线框——边缘标记，不覆盖背景；颜色来自 Style.border 单一真相）
 	// 圆角跟随控件 radius（9.5 R4：DrawFocusRect 支持 cornerRadius——圆角按钮焦点框贴圆角）
 	// 9.6 收尾方案 A：ShowFocusRect 视觉开关（默认 true——行为不变；焦点状态本身不受影响）
-	if (m_displayedFocusAlpha > 0.001f && ShowFocusRect()){
+	if (m_displayedFocusAlpha > 0.001f){
 
 		Color focusColor = m_style.border.value;
 		focusColor.a *= m_displayedFocusAlpha;

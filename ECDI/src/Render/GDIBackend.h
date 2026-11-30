@@ -50,7 +50,7 @@ public:
 	             float width, const Color& color) override;    ///< Phase 33：覆盖度网格 → PatchSurface（无 legacy 弧降级——L33-1 有意）
 	void DrawRoundedRect(const Rect& rect, float cornerRadius,
 	                     const Color& color) override;              ///< Phase 8 §8.2：NULL_PEN + RoundRect
-	void DrawImage(const Rect& dest, const Image& image) override;  ///< Phase 8 §8.3：DIB + AlphaBlend
+	void DrawImage(const Rect& dest, const Image& image, const Color& color) override;  ///< Phase 8 §8.3 + Phase 49：DIB + 调制 + AlphaBlend
 	void PushClip(const Rect& rect) override;                       ///< Phase 8 §8.5：SaveDC + IntersectClipRect
 	void PopClip() override;                                        ///< Phase 8 §8.5：栈空防御 + RestoreDC
 	void DrawFocusRect(const Rect& rect, float cornerRadius, const Color& color) override;  ///< Phase 8 §8.4 + 9.5 R4 圆角：PS_DOT + NULL_BRUSH（RoundRect 圆角）

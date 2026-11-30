@@ -366,7 +366,14 @@ public:
 	/// Button 点线框 / CheckBox·Radio 边框换色 / TextBox 边框环。
 	/// 焦点状态本身（HasFocus / Tab 导航 / 键盘事件）不受影响。
 	/// TextBox 的文本内缩（Caret/Selection/IME 坐标同源）不与视觉框绑定——关闭后仍保留。
-	void SetShowFocusRect(bool show) noexcept{ m_showFocusRect = show; }
+	void SetShowFocusRect(bool show){
+		if (m_showFocusRect == show){
+			return;
+		}
+		m_showFocusRect = show;
+		OnShowFocusRectChanged();
+		Invalidate();
+	}
 
 	/// @brief 是否显示聚焦框（默认 true）
 	bool ShowFocusRect() const noexcept{ return m_showFocusRect; }
@@ -521,6 +528,9 @@ protected:
 	/// @brief 获取所属 Window（沿父链上溯到根；派生控件可访问——TextBox/ScrollBar 等）
 	Window* GetWindow() noexcept;
 	const Window* GetWindow() const noexcept;
+
+	/// @brief ShowFocusRect 真变后的视觉重定目标钩子（Phase 49：基类默认空实现；重绘已由 SetShowFocusRect 结构性保证）
+	virtual void OnShowFocusRectChanged() {}
 
 	/// @brief 判断局部坐标 (x,y) 是否落在当前 Widget 的命中区域内
 	/// @details /// 默认实现：矩形区域 [0, width) × [0, height)。

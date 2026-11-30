@@ -7,6 +7,7 @@
 #endif
 
 #include "ECDI/Core/Color.h"
+#include "ECDI/Core/Image.h"
 #include "ECDI/Core/Rect.h"
 #include "ECDI/Window/WindowBackdrop.h"
 #include "ECDI/Window/Window.h"
@@ -561,6 +562,63 @@ void Test32TextSentinelInvariant()
     EXPECT_TRUE(gaps > 0);    // 有字缝（材质透出）
 }
 
+// ── Phase 49 T49-3b：Acrylic 衬底态 DrawImage 零 alpha 语义（C49-11 + R3-1）──
+void Test49DrawImageZeroAlphaSemantics()
+{
+    TestWindow window;
+    GDIBackend backend;
+    backend.Initialize(Win32RenderContext(window.hwnd));
+
+    RECT client{};
+    GetClientRect(window.hwnd, &client);
+
+    backend.SetBackdropSurface(BackdropMode::Acrylic, 0x00382F2Bu);   // BGRA(43,47,56,0)
+    backend.BeginFrame(Color::White());
+
+    const BitsView bits{
+        static_cast<BYTE*>(backend.DebugBackBufferBits()),
+        client.right, client.bottom };
+    EXPECT_TRUE(bits.base != nullptr);
+
+    // 构造真实前序 (0,0,0,0) 像素（A==0 && RGB != Acrylic 哨兵）
+    backend.DrawRect(Rect{ 10.0f, 10.0f, 40.0f, 40.0f }, Color{ 0.0f, 0.0f, 0.0f, 0.0015f });
+
+    const std::size_t totalBytes = bits.Count() * 4u;
+    const std::vector<BYTE> beforeSnapshot(bits.base, bits.base + totalBytes);
+
+    // R3-1 前置断言：dest 区内存在 A == 0 && RGB != (43,47,56) 的像素
+    std::size_t zeroAlphaNonSentinelCount = 0;
+    for (int y = 10; y < 50 && y < bits.height; ++y)
+    {
+        for (int x = 10; x < 50 && x < bits.width; ++x)
+        {
+            const std::size_t idx = (static_cast<std::size_t>(y) * static_cast<std::size_t>(bits.width) + static_cast<std::size_t>(x)) * 4u;
+            const BYTE b = beforeSnapshot[idx + 0];
+            const BYTE g = beforeSnapshot[idx + 1];
+            const BYTE r = beforeSnapshot[idx + 2];
+            const BYTE a = beforeSnapshot[idx + 3];
+            if (a == 0 && !(b == 43 && g == 47 && r == 56))
+            {
+                ++zeroAlphaNonSentinelCount;
+            }
+        }
+    }
+    EXPECT_TRUE(zeroAlphaNonSentinelCount > 0);
+
+    Image img;
+    img.width = 32;
+    img.height = 32;
+    img.stride = 32 * 4;
+    img.pixels.assign(32u * 32u * 4u, 255);
+
+    backend.DrawImage(Rect{ 10.0f, 10.0f, 40.0f, 40.0f }, img, Color{ 1.0f, 1.0f, 1.0f, 0.0f });
+
+    const std::vector<BYTE> afterSnapshot(bits.base, bits.base + totalBytes);
+    EXPECT_TRUE(afterSnapshot == beforeSnapshot);
+
+    backend.EndFrame();
+}
+
 void ECDI::Test::RegisterWindowBackdropTests()
 {
     GetTestRegistry().Add("WindowBackdrop.ZeroRegression", &Test32DefaultZeroRegression);              // T32-1
@@ -572,4 +630,5 @@ void ECDI::Test::RegisterWindowBackdropTests()
     GetTestRegistry().Add("WindowBackdrop.AcrylicDrawRectSemantics", &Test32AcrylicDrawRectSemantics);       // T32-2
     GetTestRegistry().Add("WindowBackdrop.RoundedPremultipliedCoverage", &Test32RoundedPremultipliedCoverage); // T32-2b
     GetTestRegistry().Add("WindowBackdrop.TextSentinelInvariant", &Test32TextSentinelInvariant);              // T32-3
+    GetTestRegistry().Add("WindowBackdrop.DrawImageZeroAlphaSemantics", &Test49DrawImageZeroAlphaSemantics);  // T49-3b
 }

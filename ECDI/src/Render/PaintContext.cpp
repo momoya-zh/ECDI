@@ -63,10 +63,11 @@ namespace ECDI {
 
 	}
 
-	void PaintContext::DrawImage(const Rect& dest, const Image& image){
+	void PaintContext::DrawImage(const Rect& dest, const Image& image, const Color& color){
 
-		// Image 值拷贝进命令：命令持有独立副本，调用方随后修改/释放不影响绘制
-		m_commands.emplace_back(DrawImageCommand{ dest, image });
+		// Image 值拷贝进命令：命令持有独立副本，调用方随后修改/释放不影响绘制；
+		// color 原样入命令（不在构造侧 Clamp），越界分量由后端消费前 Clamp（Color.h 契约）
+		m_commands.emplace_back(DrawImageCommand{ dest, image, color });
 
 	}
 

@@ -37,10 +37,10 @@ namespace ECDI {
 		roundedRectCalls.emplace_back(RoundedRectDraw{ rect, cornerRadius, color });
 	}
 
-	void RecordingBackend::DrawImage(const Rect& dest, const Image& image)
+	void RecordingBackend::DrawImage(const Rect& dest, const Image& image, const Color& color)
 	{
-		// Image 值拷贝：imageCalls 持有独立副本（值语义测试——改原图不影响记录）
-		imageCalls.emplace_back(ImageDraw{ dest, image });
+		// Image 值拷贝：imageCalls 持有独立副本；color 原样记录供命令流断言
+		imageCalls.emplace_back(ImageDraw{ dest, image, color });
 	}
 
 	void RecordingBackend::PushClip(const Rect& rect)
