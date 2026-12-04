@@ -20,9 +20,9 @@
 ---
 
 
-## 开发进度（2026-11-30 更新）
+## 开发进度（2026-12-04 更新）
 
-> **当前规模锚点**：测试 **664** 用例 · 公共头文件 **102** · `docs/` **233** 篇文档（分批里程碑与演进史见 [roadmap-deferred.md §8](roadmap-deferred.md)）。
+> **当前规模锚点**：测试 **670** 用例 · 公共头文件 **102** · `docs/` **234** 篇文档（分批里程碑与演进史见 [roadmap-deferred.md §8](roadmap-deferred.md)）。
 
 ### ✅ 已完成
 
@@ -85,6 +85,7 @@
 | 专项对齐（#96） | GL 后端全量对齐收尾（跨屏 DPI/`Descent` · HKCU 字体与多字体回退 · `SetBackdropSurface` 雾面 · 超大线/弧直传 · `floor` 量化统一 · `FT_PIXEL_MODE_MONO` 内嵌点阵，关闭 `#75` ①） | ✅ 收口 2026-11-26（四构建链 651/651 通过 + `ModelProbe --gl` 实机目视对照） |
 | 专项收口（#80） | 动画驱动连续几何变化与布局管线无接缝（`CollapsiblePanel` 基准抹零防护 + 父布局 0 帧滞后重排 + 中途 Toggle 基准保护） | ✅ 收口 2026-11-26（653 用例，头 102） |
 | Phase 49 | 浮层过渡与焦点视觉运行时一致性（`DrawImage` 调制全链 · 稳定命中 · 四控件 `ShowFocusRect` 重定目标 · 跨仓 `PaintProbe`） | ✅ 收口 2026-11-30（664 用例，头 102，MinGW/Clang/MSVC 验证） |
+| Phase 50 | `SpanStyle` 文本装饰与行内 span 交互命中（`strikethrough`/`underline`/`cursor` · `TextSpan::id`/`SpanHit` · `GetCursorAt`/`HitTestCodepoint`/`SetOnSpanClick`，`REQ-25`） | ✅ 收口 2026-12-04（670 用例，头 102，MinGW/Clang 验证） |
 
 ### 🔄 当前
 
@@ -642,6 +643,12 @@
 | [phase49-overlay-focus-animation-correctness-preliminary-design.md](phase49-overlay-focus-animation-correctness-preliminary-design.md) | 初步设计（`DrawImage` 调制全链、`Acrylic` 零 alpha 语义、稳定命中契约、`Widget` Template Method、跨仓 `PaintProbe`） | ✅ v1.3 通过放行 |
 | [phase49-overlay-focus-animation-correctness-design-review.md](phase49-overlay-focus-animation-correctness-design-review.md) | 初设与详设三轮审核（v1.0→v1.3，P0/P1/P2 清零） | ✅ v1.3 放行 |
 | [phase49-overlay-focus-animation-correctness-detailed-design.md](phase49-overlay-focus-animation-correctness-detailed-design.md) | 详细设计（逐文件规格、`T49-1..10` 含 `T49-3a/3b`、Batch 1→4 与跨仓 R49-1） | ✅ v1.1 已收口（664 用例） |
+
+## Phase 50 `SpanStyle` 文本装饰与行内 span 交互命中（2026-12-04）
+
+| 文档 | 内容 | 状态 |
+|---|---|---|
+| [phase50-span-decorations-and-interaction.md](phase50-span-decorations-and-interaction.md) | 需求/设计与验收记录（`strikethrough`/`underline`/`cursor` · `TextSpan::id`/`SpanHit` · `Widget::GetCursorAt` · `HitTestCodepoint`/`SetOnSpanClick` · `T50-1..6`，`REQ-25`） | ✅ v1.0 已收口（670 用例） |
 
 ## 专项设计（GDI 混合字体基线与下伸部防护，✅ 2026-11-15）
 

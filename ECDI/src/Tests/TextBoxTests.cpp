@@ -7,7 +7,9 @@
 #include "ECDI/EventSystem/Window/TimerEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseWheelEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseButtonDownEvent.h"
+#include "ECDI/EventSystem/Input/Mouse/MouseButtonUpEvent.h"
 #include "ECDI/EventSystem/Input/Mouse/MouseMoveEvent.h"
+#include "ECDI/Platform/PlatformWindowHost.h"
 #include "ECDI/Render/PaintContext.h"
 #include "Render/RecordingBackend.h"
 #include "ECDI/Render/RenderCommand.h"
@@ -4062,6 +4064,192 @@ void TestTextBoxSmoothWheelScroll()
 	window.Release();
 }
 
+// ── Phase 50 T50-4：TextBox 装饰层级、软折行跨行与 Password/IME 门控 ──
+void Test50TextBoxSpanDecorationsMixedAndWrap()
+{
+	Application app;
+	RenderServices services{
+		std::make_unique<GDIBackend>(),
+		std::make_unique<FixedBoxSelectionMeasurer>() // base=10px/cp, lh=20, ascent=15
+	};
+	Window& window = app.Create("ECDI_T50_TB_Deco", 260, 180, std::move(services));
+
+	auto owned = std::make_unique<TestableTextBox>();
+	TestableTextBox* box = owned.get();
+	window.GetRootWidget().AddChild(std::move(owned));
+	box->SetReadOnly(true);
+	box->SetSize(80, 120); // >= 4 lines won't overflow 120px, no scrollbar
+	box->SetWordWrap(true);
+
+	const Color spanBg   = Color::FromRGBA8(220, 224, 230);
+	const Color selColor = Color::FromRGBA8(90, 140, 230);
+	const Color linkCol  = Color::FromRGBA8(40, 100, 220);
+	const Color strikeCol = Color::FromRGBA8(200, 50, 50);
+	box->SetStyle(TextBoxStyleOverride{ .selection = selColor, .padding = 0.0f });
+	box->SetFont(Font{ 14.0f, "Consolas", 400 });
+
+	// "abcde fghij" 折行 [0,5) "abcde", [6,11) "fghij"
+	// [0,3) strikethrough, [3,8) background + underline (跨软行)
+	box->SetStyledText("abcde fghij", {
+		TextSpan{ 0, 3, SpanStyle{ .foreground = strikeCol, .strikethrough = true } },
+		TextSpan{ 3, 5, SpanStyle{ .foreground = linkCol, .background = spanBg, .underline = true } }
+	});
+
+	// 选中 [1, 7)
+	box->MoveCaretToStart();
+	box->MoveCaret(TextBox::CaretDirection::Right);
+	for (size_t i = 1; i < 7; ++i) {
+		box->OnKeyDown(KeyDownEvent(nullptr, KeyCode::Right, KeyModifier::Shift));
+	}
+
+	CommandBuffer cmds;
+	PaintContext ctx(cmds, window.GetTextMeasurer());
+	box->Paint(ctx, 0, 0);
+
+	size_t firstBgIdx = cmds.size();
+	size_t firstSelIdx = cmds.size();
+	size_t firstTextIdx = cmds.size();
+	size_t lastTextIdx = 0;
+	std::vector<size_t> decoIndices;
+	std::vector<const DrawRectCommand*> decoRects;
+
+	for (size_t i = 0; i < cmds.size(); ++i) {
+		if (std::holds_alternative<DrawTextCommand>(cmds[i])) {
+			if (firstTextIdx == cmds.size()) firstTextIdx = i;
+			lastTextIdx = i;
+		} else if (const auto* rc = std::get_if<DrawRectCommand>(&cmds[i])) {
+			if (rc->color == spanBg && firstBgIdx == cmds.size()) firstBgIdx = i;
+			else if (rc->color == selColor && firstSelIdx == cmds.size()) firstSelIdx = i;
+			else if (rc->color == strikeCol || rc->color == linkCol) {
+				decoIndices.push_back(i);
+				decoRects.push_back(rc);
+			}
+		}
+	}
+
+	EXPECT_EQ(decoRects.size(), 3u); // line0: strike + under, line1: under
+	EXPECT_TRUE(firstBgIdx < firstSelIdx);
+	EXPECT_TRUE(firstSelIdx < firstTextIdx);
+	if (!decoIndices.empty()) {
+		EXPECT_TRUE(decoIndices.front() > firstTextIdx);
+		EXPECT_TRUE(decoIndices.back() > lastTextIdx);
+	}
+	if (decoRects.size() == 3u) {
+		EXPECT_NEAR(decoRects[0]->rect.x, 0.0f, kEps);
+		EXPECT_NEAR(decoRects[0]->rect.width, 30.0f, kEps);
+		EXPECT_NEAR(decoRects[1]->rect.x, 30.0f, kEps);
+		EXPECT_NEAR(decoRects[1]->rect.width, 20.0f, kEps);
+		EXPECT_NEAR(decoRects[2]->rect.x, 0.0f, kEps);
+		EXPECT_NEAR(decoRects[2]->rect.width, 20.0f, kEps);
+	}
+
+	// Password 态不激活 span 装饰
+	box->SetEchoMode(TextBox::EchoMode::Password);
+	CommandBuffer pwdCmds;
+	PaintContext pwdCtx(pwdCmds, window.GetTextMeasurer());
+	box->Paint(pwdCtx, 0, 0);
+	int pwdDecos = 0;
+	for (const auto& cmd : pwdCmds) {
+		if (const auto* rc = std::get_if<DrawRectCommand>(&cmd)) {
+			if (rc->color == strikeCol || rc->color == linkCol) ++pwdDecos;
+		}
+	}
+	EXPECT_EQ(pwdDecos, 0);
+
+	window.Release();
+}
+
+// ── Phase 50 T50-5：TextBox span 交互与选区/复制/滚动/Password 一体性 ──
+void Test50TextBoxSpanInteractionPreservesSelection()
+{
+	Application app;
+	RenderServices services{
+		std::make_unique<GDIBackend>(),
+		std::make_unique<FixedBoxSelectionMeasurer>() // base=10px/cp, lh=20
+	};
+	Window& window = app.Create("ECDI_T50_TB_Interact", 320, 220, std::move(services));
+
+	auto owned = std::make_unique<TestableTextBox>();
+	TestableTextBox* box = owned.get();
+	box->SetPosition(10, 20);
+	box->SetSize(160, 50); // padding=4 => areaH=42; 3 lines => contentH=60 => scrollbar visible!
+	box->SetReadOnly(true);
+	box->SetSingleLine(false);
+	box->SetStyle(TextBoxStyleOverride{ .padding = 4.0f });
+	box->SetFont(Font{ 14.0f, "Consolas", 400 });
+	// Line 0: "plain link" (link at [6,10) => x in [4+60, 4+100) = [64, 104), y in [4, 24))
+	// Line 1: "line2"
+	// Line 2: "line3"
+	box->SetStyledText("plain link\nline2\nline3", {
+		TextSpan{ 6, 4, SpanStyle{ .foreground = Color::Blue(), .underline = true, .cursor = CursorShape::Hand }, "https://example.com" }
+	});
+
+	std::vector<SpanHit> clicks;
+	box->SetOnSpanClick([&](const SpanHit& hit) { clicks.push_back(hit); });
+	window.GetRootWidget().AddChild(std::move(owned));
+
+	// ① 光标自述：link 上 Hand，plain 上 IBeam，padding 区 IBeam
+	EXPECT_TRUE(box->GetCursorAt(75, 14) == CursorShape::Hand);
+	EXPECT_TRUE(box->GetCursorAt(15, 14) == CursorShape::IBeam);
+	EXPECT_TRUE(box->GetCursorAt(2, 14)  == CursorShape::IBeam); // padding
+	EXPECT_TRUE(static_cast<const PlatformWindowHost&>(window).OnQueryCursor(10 + 75, 20 + 14) == CursorShape::Hand);
+	EXPECT_TRUE(static_cast<const PlatformWindowHost&>(window).OnQueryCursor(10 + 15, 20 + 14) == CursorShape::IBeam);
+
+	// ② 单击链接：触发 OnSpanClick 且无选区
+	{
+		MouseButtonDownEvent down(&window, 10 + 75, 20 + 14, MouseButton::Left);
+		MouseButtonUpEvent up(&window, 10 + 75, 20 + 14, MouseButton::Left);
+		app.OnEvent(down);
+		app.OnEvent(up);
+		EXPECT_EQ(clicks.size(), 1u);
+		EXPECT_FALSE(box->GetSelection().has_value());
+		if (clicks.size() == 1u) {
+			EXPECT_EQ(clicks[0].id, std::string("https://example.com"));
+			EXPECT_EQ(clicks[0].startCp, 6u);
+			EXPECT_EQ(clicks[0].cpCount, 4u);
+		}
+	}
+
+	// ③ 拖选跨过链接：保留选区且绝不触发链接点击；拖动过程中 GetCursorAt 保持 IBeam
+	{
+		MouseButtonDownEvent down(&window, 10 + 65, 20 + 14, MouseButton::Left);
+		app.OnEvent(down);
+		EXPECT_TRUE(box->GetCursorAt(75, 14) == CursorShape::IBeam); // 拖选中保持 IBeam
+		MouseMoveEvent move(&window, 10 + 95, 20 + 14);
+		app.OnEvent(move);
+		MouseButtonUpEvent up(&window, 10 + 95, 20 + 14, MouseButton::Left);
+		app.OnEvent(up);
+		EXPECT_TRUE(box->GetSelection().has_value());
+		EXPECT_EQ(clicks.size(), 1u);
+	}
+
+	// ④ 双击链接选词：选中整词且不触发链接点击
+	{
+		MouseButtonDownEvent dbl(&window, 10 + 75, 20 + 14, MouseButton::Left, true);
+		MouseButtonUpEvent up(&window, 10 + 75, 20 + 14, MouseButton::Left);
+		app.OnEvent(dbl);
+		app.OnEvent(up);
+		EXPECT_TRUE(box->GetSelection().has_value());
+		EXPECT_EQ(clicks.size(), 1u);
+	}
+
+	// ⑤ 滚动后坐标命中随 scrollOffsetY 偏移
+	{
+		CommandBuffer cmds;
+		PaintContext ctx(cmds, window.GetTextMeasurer());
+		box->Paint(ctx, 0, 0);
+	}
+	box->OnMouseWheel(MouseWheelEvent(&window, 10 + 20, 20 + 20, -120));
+	window.GetAnimationManager().Tick(std::chrono::milliseconds(200));
+	EXPECT_TRUE(box->GetCursorAt(75, 14) == CursorShape::IBeam);
+
+	// ⑥ Password 态关闭 span 光标与点击
+	box->SetEchoMode(TextBox::EchoMode::Password);
+	EXPECT_TRUE(box->GetCursorAt(75, 14) == CursorShape::IBeam);
+
+	window.Release();
+}
+
 void ECDI::Test::RegisterTextBoxTests()
 {
     GetTestRegistry().Add("TextBox.CaretColorStyle", &Test30CaretColorStyle);   // T30-1（Phase 30 批一）
@@ -4153,4 +4341,7 @@ void ECDI::Test::RegisterTextBoxTests()
     GetTestRegistry().Add("TextBox.WrapTrailingSpaceSelection", &Test48TextBoxWrapTrailingSpaceSelection);     // T48-7
     GetTestRegistry().Add("TextBox.FocusBorderTransition", &TestTextBoxFocusBorderTransition);
     GetTestRegistry().Add("TextBox.SmoothWheelScroll", &TestTextBoxSmoothWheelScroll);
+    // ── ★ Phase 50：TextBox 文本装饰与 span 交互命中（T50-4, T50-5）──
+    GetTestRegistry().Add("TextBox.SpanDecorationsMixedAndWrap", &Test50TextBoxSpanDecorationsMixedAndWrap);
+    GetTestRegistry().Add("TextBox.SpanInteractionPreservesSelection", &Test50TextBoxSpanInteractionPreservesSelection);
 }

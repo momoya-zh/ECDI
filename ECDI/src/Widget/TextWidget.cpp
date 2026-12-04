@@ -4,6 +4,8 @@
 #include "ECDI/Core/Size.h"
 #include "ECDI/Core/UTF8.h"     // ★ Phase 29 批二（D29-C）：CodepointIndexToByteOffset（码点区间 → 字节切片）
                                 // ★ Phase 40：另加 DecodeCodepointAt（表构建的单源步进）
+#include "ECDI/EventSystem/Input/Mouse/MouseButtonDownEvent.h"
+#include "ECDI/EventSystem/Input/Mouse/MouseButtonUpEvent.h"
 #include "ECDI/Render/PaintContext.h"
 #include "ECDI/Render/TextMeasurer.h"
 #include "ECDI/Theme/DefaultTheme.h"
@@ -37,6 +39,7 @@ TextWidget::TextWidget(std::string&& text): m_text(std::move(text)){
 void TextWidget::SetText(const std::string& text){
 
 	m_text = text;
+	ResetSpanPress();
 
 	MarkTextChanged();   // Phase 28 批二：preferred 指纹失效（C28-5）
 
@@ -51,6 +54,7 @@ void TextWidget::SetText(const std::string& text){
 void TextWidget::SetText(std::string&& text){
 
 	m_text = std::move(text);
+	ResetSpanPress();
 
 	MarkTextChanged();   // Phase 28 批二：preferred 指纹失效（C28-5）
 
@@ -438,7 +442,7 @@ std::vector<TextWidget::RunSlice> TextWidget::BuildRunsForRange(
 			const std::size_t b0 = OffsetAt(byteOffsets, cur);
 			const std::size_t b1 = OffsetAt(byteOffsets, gapEnd);
 			const float w = measurer.MeasureText(baseFont, textSource.substr(b0, b1 - b0)).width;
-			runs.push_back(RunSlice{ cur, gapEnd - cur, w, baseFont, std::nullopt, std::nullopt });
+			runs.push_back(RunSlice{ cur, gapEnd - cur, w, baseFont, std::nullopt, std::nullopt, false, false });
 			cur = gapEnd;
 			if (cur >= endCp) {
 				break;
@@ -453,7 +457,11 @@ std::vector<TextWidget::RunSlice> TextWidget::BuildRunsForRange(
 			const std::size_t b0 = OffsetAt(byteOffsets, rStart);
 			const std::size_t b1 = OffsetAt(byteOffsets, rEnd);
 			const float w = measurer.MeasureText(rFont, textSource.substr(b0, b1 - b0)).width;
-			runs.push_back(RunSlice{ rStart, rEnd - rStart, w, rFont, span.style.foreground, span.style.background });
+			runs.push_back(RunSlice{
+			    rStart, rEnd - rStart, w, rFont, span.style.foreground, span.style.background,
+			    span.style.strikethrough.value_or(false),
+			    span.style.underline.value_or(false)
+			});
 			cur = rEnd;
 		}
 	}
@@ -463,7 +471,7 @@ std::vector<TextWidget::RunSlice> TextWidget::BuildRunsForRange(
 		const std::size_t b0 = OffsetAt(byteOffsets, cur);
 		const std::size_t b1 = OffsetAt(byteOffsets, endCp);
 		const float w = measurer.MeasureText(baseFont, textSource.substr(b0, b1 - b0)).width;
-		runs.push_back(RunSlice{ cur, endCp - cur, w, baseFont, std::nullopt, std::nullopt });
+		runs.push_back(RunSlice{ cur, endCp - cur, w, baseFont, std::nullopt, std::nullopt, false, false });
 	}
 
 	return runs;
@@ -497,6 +505,36 @@ void TextWidget::EmitRunTexts(
 			? (lineY + boxAscent - measurer.Ascent(run.font))
 			: lineY;
 		ctx.DrawText(Point{ runX, runY }, textSource.substr(b0, b1 - b0), runColor, run.font);
+		runX += run.width;
+	}
+}
+
+void TextWidget::EmitRunDecorations(
+    PaintContext& ctx, TextMeasurer& measurer,
+    const std::vector<RunSlice>& runs, float startX, float lineY, float lineHeight,
+    const Color& baseColor, bool lineBoxActive, float boxAscent) {
+	float runX = startX;
+	for (const auto& run : runs) {
+		if (run.cpCount == 0) continue;
+		if ((run.strikethrough || run.underline) && run.width > 0.0f) {
+			const Color runColor = run.color.value_or(baseColor);
+			const float runAscent = measurer.Ascent(run.font);
+			const float runY = lineBoxActive
+				? (lineY + boxAscent - runAscent)
+				: lineY;
+			const float baselineY = runY + runAscent;
+			const float thickness = (std::max)(1.0f, std::floor(run.font.size / 14.0f + 0.5f));
+			if (run.strikethrough) {
+				const float strikeY = std::floor(baselineY - runAscent * 0.34f);
+				ctx.DrawRect(Rect{ runX, strikeY, run.width, thickness }, runColor);
+			}
+			if (run.underline) {
+				const float rawUnderlineY = std::floor(baselineY + (std::max)(1.0f, std::floor(run.font.size * 0.1f + 0.5f)));
+				const float maxUnderlineY = lineY + lineHeight - thickness;
+				const float underlineY = (std::max)(lineY, (std::min)(rawUnderlineY, maxUnderlineY));
+				ctx.DrawRect(Rect{ runX, underlineY, run.width, thickness }, runColor);
+			}
+		}
 		runX += run.width;
 	}
 }
@@ -781,6 +819,7 @@ void TextWidget::DrawTextContent(PaintContext& ctx, int x, int y){
 				const float boxA = lineBoxActive ? measurer.Ascent(lineBoxFont) : 0.0f;
 				EmitRunBackgrounds(ctx, line.runs, block.x, lineY, lineHeight);
 				EmitRunTexts(ctx, measurer, m_text, line.runs, block.x, lineY, baseColor, lineBoxActive, boxA);
+				EmitRunDecorations(ctx, measurer, line.runs, block.x, lineY, lineHeight, baseColor, lineBoxActive, boxA);
 			}
 			else
 			{
@@ -794,24 +833,10 @@ void TextWidget::DrawTextContent(PaintContext& ctx, int x, int y){
 
 	if (activeSpans)
 	{
-		int dpi = 0;
-		if (const Window* window = GetWindow())
-		{
-			dpi = static_cast<int>(std::lround(static_cast<double>(window->GetDpiScale()) * 96.0));
-		}
-
-		// 检查单行 runs 缓存（红线 2：二次重绘零测量）
-		if (m_prefRunsRevision != m_styledTextRevision || m_prefRunsIdentity != m_text || m_prefRunsDpi != dpi)
-		{
-			EnsureCpByteOffsets(m_text);
-			m_prefRuns = BuildRunsForRange(measurer, m_text, m_cpByteOffsets, 0, DecodeUtf8(m_text).size());
-			m_prefRunsRevision = m_styledTextRevision;
-			m_prefRunsIdentity = m_text;
-			m_prefRunsDpi = dpi;
-		}
+		const std::vector<RunSlice>& runs = EnsureSingleLineRuns(measurer);
 
 		float totalW = 0.0f;
-		for (const auto& r : m_prefRuns)
+		for (const auto& r : runs)
 		{
 			totalW += r.width;
 		}
@@ -823,8 +848,9 @@ void TextWidget::DrawTextContent(PaintContext& ctx, int x, int y){
 		EnsureCpByteOffsets(m_text);
 		const bool lineBoxActive = LineBoxGuardActive();
 		const float boxA = lineBoxActive ? measurer.Ascent(lineBoxFont) : 0.0f;
-		EmitRunBackgrounds(ctx, m_prefRuns, startPos.x, startPos.y, lineHeight);
-		EmitRunTexts(ctx, measurer, m_text, m_prefRuns, startPos.x, startPos.y, baseColor, lineBoxActive, boxA);
+		EmitRunBackgrounds(ctx, runs, startPos.x, startPos.y, lineHeight);
+		EmitRunTexts(ctx, measurer, m_text, runs, startPos.x, startPos.y, baseColor, lineBoxActive, boxA);
+		EmitRunDecorations(ctx, measurer, runs, startPos.x, startPos.y, lineHeight, baseColor, lineBoxActive, boxA);
 		return;
 	}
 
@@ -934,13 +960,14 @@ Size TextWidget::DoMeasureText(TextMeasurer& measurer) const{
 }
 
 void TextWidget::SetStyledText(const std::string& text, const std::vector<TextSpan>& spans) {
-	if (m_text == text && m_spans == spans) {
+	if (m_text == text && m_spans == spans && m_styledTextIdentity == text) {
 		return; // 无变更早退
 	}
 
 	// ── 严格遵循 Step 1-6 顺序（初设 P1-B 修正）──
 	// Step 1: 文本赋值
 	m_text = text;
+	ResetSpanPress();
 
 	// Step 2: 触发变更通知与 revision 递增（与 SetText 同序）
 	MarkTextChanged();
@@ -948,6 +975,9 @@ void TextWidget::SetStyledText(const std::string& text, const std::vector<TextSp
 	// Step 3: 单趟独立 DecodeUtf8 解码码点空间并钳制 spans（绝不复用依赖旧 revision 的表）
 	const std::size_t cpCount = DecodeUtf8(m_text).size();
 	m_spans = ClampAndValidateSpans(spans, cpCount);
+	m_hasCursorSpans = std::any_of(m_spans.begin(), m_spans.end(), [](const TextSpan& s) {
+		return s.cpCount > 0 && s.style.cursor.has_value();
+	});
 
 	// Step 4: 记录串身份副本与样式版本
 	m_styledTextIdentity = m_text;
@@ -957,6 +987,7 @@ void TextWidget::SetStyledText(const std::string& text, const std::vector<TextSp
 	m_prefRunsRevision = 0;
 	m_prefRunsIdentity.clear();
 	m_prefRunsDpi = 0;
+	m_prefRunsFont = Font{};
 	m_prefValid = false;
 	m_wrapValid = false;
 
@@ -966,17 +997,334 @@ void TextWidget::SetStyledText(const std::string& text, const std::vector<TextSp
 
 void TextWidget::SetStyledText(std::string&& text, const std::vector<TextSpan>& spans) {
 	m_text = std::move(text);
+	ResetSpanPress();
 	MarkTextChanged();
 	const std::size_t cpCount = DecodeUtf8(m_text).size();
 	m_spans = ClampAndValidateSpans(spans, cpCount);
+	m_hasCursorSpans = std::any_of(m_spans.begin(), m_spans.end(), [](const TextSpan& s) {
+		return s.cpCount > 0 && s.style.cursor.has_value();
+	});
 	m_styledTextIdentity = m_text;
 	++m_styledTextRevision;
 	m_prefRunsRevision = 0;
 	m_prefRunsIdentity.clear();
 	m_prefRunsDpi = 0;
+	m_prefRunsFont = Font{};
 	m_prefValid = false;
 	m_wrapValid = false;
 	Invalidate();
+}
+
+const std::vector<TextWidget::RunSlice>& TextWidget::EnsureSingleLineRuns(TextMeasurer& measurer) const {
+	int dpi = 0;
+	if (const Window* window = GetWindow()) {
+		dpi = static_cast<int>(std::lround(static_cast<double>(window->GetDpiScale()) * 96.0));
+	}
+	if (m_prefRunsRevision != m_styledTextRevision
+	    || m_prefRunsIdentity != m_text
+	    || m_prefRunsDpi != dpi
+	    || !FontsEqual(m_prefRunsFont, m_style.font.value)) {
+		EnsureCpByteOffsets(m_text);
+		m_prefRuns = BuildRunsForRange(measurer, m_text, m_cpByteOffsets, 0, DecodeUtf8(m_text).size());
+		m_prefRunsRevision = m_styledTextRevision;
+		m_prefRunsIdentity = m_text;
+		m_prefRunsDpi = dpi;
+		m_prefRunsFont = m_style.font.value;
+	}
+	return m_prefRuns;
+}
+
+const TextSpan* TextWidget::FindSpanAtCodepoint(std::size_t cpIndex) const noexcept {
+	if (!SpansActiveForLayout() || m_spans.empty()) {
+		return nullptr;
+	}
+	const auto it = std::upper_bound(
+	    m_spans.begin(), m_spans.end(), cpIndex,
+	    [](std::size_t cp, const TextSpan& s) { return cp < s.startCp; });
+	if (it == m_spans.begin()) {
+		return nullptr;
+	}
+	const TextSpan& candidate = *std::prev(it);
+	if (cpIndex >= candidate.startCp && cpIndex < candidate.startCp + candidate.cpCount) {
+		return &candidate;
+	}
+	return nullptr;
+}
+
+std::optional<std::size_t> TextWidget::HitTestPlainRangeX(
+    TextMeasurer& measurer, const std::string& textSource, const Font& font,
+    std::size_t startCp, std::size_t endCp, float innerX) const {
+	if (startCp >= endCp || innerX < 0.0f) {
+		return std::nullopt;
+	}
+	const std::size_t bStart = ByteOffsetAt(startCp);
+	const std::size_t bEnd = ByteOffsetAt(endCp);
+	const float totalW = measurer.MeasureText(font, textSource.substr(bStart, bEnd - bStart)).width;
+	if (innerX >= totalW) {
+		return std::nullopt;
+	}
+	const std::size_t count = endCp - startCp;
+	if (count == 1) {
+		return startCp;
+	}
+	std::size_t lo = 0;
+	std::size_t hi = count;
+	while (lo + 1 < hi) {
+		const std::size_t mid = lo + (hi - lo) / 2;
+		const std::size_t bMid = ByteOffsetAt(startCp + mid);
+		const float prefixW = measurer.MeasureText(font, textSource.substr(bStart, bMid - bStart)).width;
+		if (innerX < prefixW) {
+			hi = mid;
+		} else {
+			lo = mid;
+		}
+	}
+	return startCp + lo;
+}
+
+std::optional<std::size_t> TextWidget::HitTestRunsX(
+    TextMeasurer& measurer, const std::string& textSource,
+    const std::vector<RunSlice>& runs, float innerX) const {
+	if (innerX < 0.0f) {
+		return std::nullopt;
+	}
+	float runX = 0.0f;
+	for (const auto& run : runs) {
+		if (run.cpCount == 0 || run.width <= 0.0f) {
+			runX += run.width;
+			continue;
+		}
+		if (innerX < runX + run.width) {
+			const float localRunX = innerX - runX;
+			if (run.cpCount == 1) {
+				return run.startCp;
+			}
+			const std::size_t bRunStart = ByteOffsetAt(run.startCp);
+			std::size_t lo = 0;
+			std::size_t hi = run.cpCount;
+			while (lo + 1 < hi) {
+				const std::size_t mid = lo + (hi - lo) / 2;
+				const std::size_t bMid = ByteOffsetAt(run.startCp + mid);
+				const float prefixW = measurer.MeasureText(run.font, textSource.substr(bRunStart, bMid - bRunStart)).width;
+				if (localRunX < prefixW) {
+					hi = mid;
+				} else {
+					lo = mid;
+				}
+			}
+			return run.startCp + lo;
+		}
+		runX += run.width;
+	}
+	return std::nullopt;
+}
+
+std::optional<std::size_t> TextWidget::HitTestCodepoint(Point localPos) const {
+	if (m_text.empty()) {
+		return std::nullopt;
+	}
+	TextMeasurer* measurer = ResolveMeasurer();
+	if (measurer == nullptr) {
+		return std::nullopt;
+	}
+
+	const bool activeSpans = SpansActiveForLayout();
+	const Font lineBoxFont = EffectiveLineBoxFont(*measurer);
+	const float lineHeight = measurer->LineHeight(lineBoxFont);
+	if (lineHeight <= 0.0f) {
+		return std::nullopt;
+	}
+	const float overhang = EffectiveBottomOverhang(*measurer);
+
+	if (IsWrapLayoutActive()) {
+		const TextLayout& layout = GetTextLayout(*measurer);
+		if (layout.lines.empty()) {
+			return std::nullopt;
+		}
+		const Point block = CalculateTextPosition(0, 0, BlockWidth(layout), layout.totalHeight + overhang);
+		const float logicalY = localPos.y - block.y;
+		if (logicalY < 0.0f) {
+			return std::nullopt;
+		}
+		const std::size_t row = static_cast<std::size_t>(logicalY / lineHeight);
+		if (row >= layout.lines.size()) {
+			return std::nullopt;
+		}
+		const TextLine& line = layout.lines[row];
+		if (line.cpCount == 0) {
+			return std::nullopt;
+		}
+		const float innerX = localPos.x - block.x;
+		if (innerX < 0.0f) {
+			return std::nullopt;
+		}
+		EnsureCpByteOffsets(m_text);
+		if (activeSpans && !line.runs.empty()) {
+			return HitTestRunsX(*measurer, m_text, line.runs, innerX);
+		}
+		return HitTestPlainRangeX(*measurer, m_text, m_style.font.value, line.startCp, line.startCp + line.cpCount, innerX);
+	}
+
+	if (activeSpans) {
+		const std::vector<RunSlice>& runs = EnsureSingleLineRuns(*measurer);
+		float totalW = 0.0f;
+		for (const auto& r : runs) {
+			totalW += r.width;
+		}
+		const Point startPos = CalculateTextPosition(0, 0, totalW, lineHeight + overhang);
+		if (localPos.y < startPos.y || localPos.y >= startPos.y + lineHeight) {
+			return std::nullopt;
+		}
+		EnsureCpByteOffsets(m_text);
+		return HitTestRunsX(*measurer, m_text, runs, localPos.x - startPos.x);
+	}
+
+	const Size textSize = measurer->MeasureText(m_style.font.value, m_text);
+	const Point startPos = CalculateTextPosition(0, 0, textSize.width, lineHeight + overhang);
+	if (localPos.y < startPos.y || localPos.y >= startPos.y + lineHeight) {
+		return std::nullopt;
+	}
+	EnsureCpByteOffsets(m_text);
+	const std::size_t totalCp = m_cpByteOffsets.empty() ? 0 : m_cpByteOffsets.size() - 1;
+	return HitTestPlainRangeX(*measurer, m_text, m_style.font.value, 0, totalCp, localPos.x - startPos.x);
+}
+
+std::optional<SpanHit> TextWidget::HitTestSpan(Point localPos) const {
+	const std::optional<std::size_t> cp = HitTestCodepoint(localPos);
+	if (!cp.has_value()) {
+		return std::nullopt;
+	}
+	const TextSpan* span = FindSpanAtCodepoint(*cp);
+	if (span == nullptr) {
+		return std::nullopt;
+	}
+	return SpanHit{ *cp, span->startCp, span->cpCount, span->id };
+}
+
+CursorShape TextWidget::GetCursorAt(int localX, int localY) const noexcept {
+	if (!m_hasCursorSpans || !SpansActiveForLayout()) {
+		return GetCursor();
+	}
+	try {
+		const std::optional<std::size_t> cp = HitTestCodepoint(
+		    Point{ static_cast<float>(localX), static_cast<float>(localY) });
+		if (cp.has_value()) {
+			const TextSpan* span = FindSpanAtCodepoint(*cp);
+			if (span != nullptr && span->style.cursor.has_value()) {
+				return *span->style.cursor;
+			}
+		}
+	} catch (...) {
+	}
+	return GetCursor();
+}
+
+void TextWidget::SetOnSpanClick(SpanClickCallback callback) {
+	m_onSpanClick = std::move(callback);
+}
+
+void TextWidget::OnSpanClick(const SpanHit& /*hit*/) {
+}
+
+void TextWidget::RaiseSpanClick(const SpanHit& hit) {
+	OnSpanClick(hit);
+	if (m_onSpanClick) {
+		auto cb = m_onSpanClick;
+		cb(hit);
+	}
+}
+
+bool TextWidget::BeginSpanPress(Point localPos) {
+	ResetSpanPress();
+	const std::optional<SpanHit> hit = HitTestSpan(localPos);
+	if (!hit.has_value() || hit->id.empty()) {
+		return false;
+	}
+	m_spanPressActive        = true;
+	m_spanPressDownPos       = localPos;
+	m_spanPressStartCp       = hit->startCp;
+	m_spanPressCpCount       = hit->cpCount;
+	m_spanPressId            = hit->id;
+	m_spanPressTextRevision  = m_textRevision;
+	m_spanPressStyleRevision = m_styledTextRevision;
+	return true;
+}
+
+bool TextWidget::CompleteSpanPress(Point localPos, bool allowFire, bool checkDragThreshold) {
+	if (!m_spanPressActive) {
+		return false;
+	}
+	const Point downPos              = m_spanPressDownPos;
+	const std::size_t startCp        = m_spanPressStartCp;
+	const std::size_t cpCount        = m_spanPressCpCount;
+	const std::string id             = m_spanPressId;
+	const std::size_t textRev        = m_spanPressTextRevision;
+	const std::size_t styleRev       = m_spanPressStyleRevision;
+	ResetSpanPress();
+
+	if (!allowFire || textRev != m_textRevision || styleRev != m_styledTextRevision) {
+		return true;
+	}
+	if (checkDragThreshold) {
+		constexpr float kMaxSpanClickDragDip = 4.0f;
+		const float dx = localPos.x - downPos.x;
+		const float dy = localPos.y - downPos.y;
+		if ((dx * dx + dy * dy) > (kMaxSpanClickDragDip * kMaxSpanClickDragDip)) {
+			return true;
+		}
+	}
+	const std::optional<SpanHit> hit = HitTestSpan(localPos);
+	if (hit.has_value()
+	    && hit->startCp == startCp
+	    && hit->cpCount == cpCount
+	    && hit->id == id) {
+		RaiseSpanClick(*hit);
+	}
+	return true;
+}
+
+void TextWidget::ResetSpanPress() noexcept {
+	m_spanPressActive        = false;
+	m_spanPressDownPos       = Point{};
+	m_spanPressStartCp       = 0;
+	m_spanPressCpCount       = 0;
+	m_spanPressId.clear();
+	m_spanPressTextRevision  = 0;
+	m_spanPressStyleRevision = 0;
+}
+
+void TextWidget::OnMouseButtonDown(const MouseButtonDownEvent& event) {
+	if (event.GetButton() != MouseButton::Left || event.IsDoubleClick()) {
+		ResetSpanPress();
+		return;
+	}
+	const Point abs = GetAbsolutePosition();
+	const Point localPos{
+		static_cast<float>(event.GetMouseX()) - abs.x,
+		static_cast<float>(event.GetMouseY()) - abs.y
+	};
+	if (BeginSpanPress(localPos) && m_onSpanClick) {
+		event.SetHandled();
+	}
+}
+
+void TextWidget::OnMouseButtonUp(const MouseButtonUpEvent& event) {
+	if (event.GetButton() != MouseButton::Left) {
+		ResetSpanPress();
+		return;
+	}
+	if (!m_spanPressActive) {
+		return;
+	}
+	if (m_onSpanClick) {
+		event.SetHandled();
+	}
+	const Point abs = GetAbsolutePosition();
+	const Point localPos{
+		static_cast<float>(event.GetMouseX()) - abs.x,
+		static_cast<float>(event.GetMouseY()) - abs.y
+	};
+	CompleteSpanPress(localPos, /*allowFire=*/true, /*checkDragThreshold=*/false);
 }
 
 }

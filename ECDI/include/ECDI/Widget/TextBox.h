@@ -38,6 +38,12 @@ public:
 	// #72-②：文本编辑区悬停 = I 形光标（默认箭头见 Widget.h）
 	[[nodiscard]] CursorShape GetCursor() const noexcept override{ return CursorShape::IBeam; }
 
+	/// @brief 按控件局部坐标查询悬停光标形态（Phase 50：拖选态保持 IBeam，否则支持 span 光标覆盖）
+	[[nodiscard]] CursorShape GetCursorAt(int localX, int localY) const noexcept override;
+
+	/// @brief 按控件局部坐标命中测试码点索引（Phase 50：与 TextBox::OnPaint 几何同源）
+	[[nodiscard]] std::optional<std::size_t> HitTestCodepoint(Point localPos) const override;
+
 	// ── P1：echo 掩码（Key 输入打点；显示层打点、数据层不变——GetText 永远真实值）──
 
 	enum class EchoMode{ Normal, Password };

@@ -3768,6 +3768,350 @@ void Test49ButtonAndTextBoxFocusRectToggle()
     }
 }
 
+// ── Phase 50 T50-1：TextWidget strikethrough / underline 对齐、混排、软折行与字号厚度 ──
+void Test50SpanDecorationsAlignAndWrap()
+{
+    FixedSpanBgMeasurer measurer; // base=10px/cp, lineHeight=20, ascent=15
+
+    // ① 单行混排：strikethrough、underline、双装饰同时开启、前景色继承与渲染序
+    {
+        TestableStyledLabel label;
+        label.SetMeasurer(&measurer);
+        label.SetFont(Font{ 14.0f, "Consolas", 400 });
+        label.SetTextColor(Color::Black());
+        label.SetSize(300, 40);
+
+        // "AA BB CC DD" (11 chars)
+        // [0,2)="AA" strike(Red), [3,2)="BB" underline(Blue), [6,2)="CC" both(Green), [9,2)="DD" plain
+        label.SetStyledText("AA BB CC DD", {
+            TextSpan{ 0, 2, SpanStyle{ .foreground = Color::Red(),   .strikethrough = true } },
+            TextSpan{ 3, 2, SpanStyle{ .foreground = Color::Blue(),  .underline     = true } },
+            TextSpan{ 6, 2, SpanStyle{ .foreground = Color::Green(), .strikethrough = true, .underline = true } }
+        });
+
+        CommandBuffer cmds;
+        PaintContext ctx(cmds, measurer);
+        label.Paint(ctx, 0, 0);
+
+        std::vector<const DrawRectCommand*> rects;
+        std::vector<const DrawTextCommand*> texts;
+        size_t lastTextIdx = 0;
+        size_t firstRectIdx = cmds.size();
+        for (size_t i = 0; i < cmds.size(); ++i) {
+            if (const auto* tc = std::get_if<DrawTextCommand>(&cmds[i])) {
+                texts.push_back(tc);
+                lastTextIdx = i;
+            } else if (const auto* rc = std::get_if<DrawRectCommand>(&cmds[i])) {
+                rects.push_back(rc);
+                if (firstRectIdx == cmds.size()) firstRectIdx = i;
+            }
+        }
+
+        // 6 runs: "AA", " ", "BB", " ", "CC", " DD"
+        EXPECT_EQ(texts.size(), 6u);
+        // 4 decoration rects: AA(strike), BB(under), CC(strike), CC(under)
+        EXPECT_EQ(rects.size(), 4u);
+        EXPECT_TRUE(firstRectIdx > lastTextIdx); // 装饰线在文本之后发射
+
+        if (rects.size() == 4u && texts.size() == 6u) {
+            // AA strike
+            EXPECT_NEAR(rects[0]->rect.x, texts[0]->pos.x, kEpsilon);
+            EXPECT_NEAR(rects[0]->rect.width, 20.0f, kEpsilon);
+            EXPECT_NEAR(rects[0]->rect.height, 1.0f, kEpsilon);
+            EXPECT_TRUE(rects[0]->color == Color::Red());
+
+            // BB underline
+            EXPECT_NEAR(rects[1]->rect.x, texts[2]->pos.x, kEpsilon);
+            EXPECT_NEAR(rects[1]->rect.width, 20.0f, kEpsilon);
+            EXPECT_NEAR(rects[1]->rect.height, 1.0f, kEpsilon);
+            EXPECT_TRUE(rects[1]->color == Color::Blue());
+
+            // CC strike & underline: strikeY < underlineY
+            EXPECT_NEAR(rects[2]->rect.x, texts[4]->pos.x, kEpsilon);
+            EXPECT_NEAR(rects[3]->rect.x, texts[4]->pos.x, kEpsilon);
+            EXPECT_NEAR(rects[2]->rect.width, 20.0f, kEpsilon);
+            EXPECT_NEAR(rects[3]->rect.width, 20.0f, kEpsilon);
+            EXPECT_TRUE(rects[2]->rect.y < rects[3]->rect.y);
+            EXPECT_TRUE(rects[2]->color == Color::Green());
+            EXPECT_TRUE(rects[3]->color == Color::Green());
+        }
+    }
+
+    // ② 软折行跨行：同一带 underline + strikethrough 的 span 跨两行各发射线段
+    {
+        Application app;
+        auto ownedMeasurer = std::make_unique<FixedSpanBgMeasurer>();
+        RenderServices services{
+            std::make_unique<GDIBackend>(),
+            std::move(ownedMeasurer)
+        };
+        Window& window = app.Create("ECDI_T50_WrapDeco", 200, 160, std::move(services));
+
+        auto owned = std::make_unique<Label>();
+        Label* label = owned.get();
+        window.GetRootWidget().AddChild(std::move(owned));
+        label->SetFont(Font{ 14.0f, "Consolas", 400 });
+        label->SetWordWrap(true);
+        label->SetSize(60, 100);
+        // "abcde fghij" 折为 "abcde" [0,5) 与 "fghij" [6,11)；span [2,7) 跨行覆盖 "cde"(3) + "fgh"(3)
+        label->SetStyledText("abcde fghij", {
+            TextSpan{ 2, 7, SpanStyle{ .foreground = Color::Blue(), .strikethrough = true, .underline = true } }
+        });
+
+        CommandBuffer cmds;
+        PaintContext ctx(cmds, window.GetTextMeasurer());
+        label->Paint(ctx, 0, 0);
+
+        std::vector<const DrawRectCommand*> rects;
+        std::vector<const DrawTextCommand*> texts;
+        for (const auto& cmd : cmds) {
+            if (const auto* rc = std::get_if<DrawRectCommand>(&cmd)) rects.push_back(rc);
+            if (const auto* tc = std::get_if<DrawTextCommand>(&cmd)) texts.push_back(tc);
+        }
+        EXPECT_EQ(texts.size(), 4u); // "ab", "cde", "fgh", "ij"
+        EXPECT_EQ(rects.size(), 4u); // line0: strike+under, line1: strike+under
+        if (rects.size() == 4u && texts.size() == 4u) {
+            EXPECT_NEAR(rects[0]->rect.x, texts[1]->pos.x, kEpsilon);
+            EXPECT_NEAR(rects[0]->rect.width, 30.0f, kEpsilon);
+            EXPECT_NEAR(rects[1]->rect.x, texts[1]->pos.x, kEpsilon);
+            EXPECT_NEAR(rects[1]->rect.width, 30.0f, kEpsilon);
+            EXPECT_TRUE(rects[0]->rect.y < rects[1]->rect.y);
+
+            EXPECT_NEAR(rects[2]->rect.x, texts[2]->pos.x, kEpsilon);
+            EXPECT_NEAR(rects[2]->rect.width, 30.0f, kEpsilon);
+            EXPECT_NEAR(rects[3]->rect.x, texts[2]->pos.x, kEpsilon);
+            EXPECT_NEAR(rects[3]->rect.width, 30.0f, kEpsilon);
+            EXPECT_TRUE(rects[2]->rect.y < rects[3]->rect.y);
+            EXPECT_TRUE(rects[2]->rect.y > rects[1]->rect.y);
+        }
+        window.Release();
+    }
+
+    // ③ 混字号：24.0f 线厚为 2.0f 且下划线不溢出 lineBox 下界
+    {
+        TestableStyledLabel label;
+        label.SetMeasurer(&measurer);
+        label.SetFont(Font{ 14.0f, "Consolas", 400 });
+        label.SetSize(300, 60);
+        label.SetStyledText("smallBIG", {
+            TextSpan{ 0, 5, SpanStyle{ .size = 14.0f, .underline = true } },
+            TextSpan{ 5, 3, SpanStyle{ .size = 24.0f, .underline = true } }
+        });
+
+        CommandBuffer cmds;
+        PaintContext ctx(cmds, measurer);
+        label.Paint(ctx, 0, 0);
+
+        std::vector<const DrawRectCommand*> rects;
+        for (const auto& cmd : cmds) {
+            if (const auto* rc = std::get_if<DrawRectCommand>(&cmd)) rects.push_back(rc);
+        }
+        EXPECT_EQ(rects.size(), 2u);
+        if (rects.size() == 2u) {
+            EXPECT_NEAR(rects[0]->rect.height, 1.0f, kEpsilon); // 14/14 = 1
+            EXPECT_NEAR(rects[1]->rect.height, 2.0f, kEpsilon); // floor(24/14 + 0.5) = 2
+            const float boxTop = (60.0f - 28.0f) / 2.0f; // FixedSpanBgMeasurer: size=24 -> lh=28
+            const float boxBottom = boxTop + 28.0f;
+            EXPECT_TRUE(rects[0]->rect.y >= boxTop && rects[0]->rect.y + rects[0]->rect.height <= boxBottom + kEpsilon);
+            EXPECT_TRUE(rects[1]->rect.y >= boxTop && rects[1]->rect.y + rects[1]->rect.height <= boxBottom + kEpsilon);
+        }
+    }
+}
+
+// ── Phase 50 T50-2：负对照与缓存刷新（未开启装饰零命令、仅改装饰位必刷新）──
+void Test50SpanDecorationsNegativeControl()
+{
+    RecordingBackend backend;
+    Label baseLabel;
+    baseLabel.SetPosition(10, 20);
+    baseLabel.SetSize(200, 50);
+    baseLabel.SetStyledText("Hello World", {
+        { 0, 5, SpanStyle{ .family = "Segoe UI", .weight = 700, .foreground = Color::Red() } },
+        { 6, 5, SpanStyle{ .family = "Consolas", .weight = 400, .foreground = Color::Blue() } }
+    });
+
+    Label explicitFalseLabel;
+    explicitFalseLabel.SetPosition(10, 20);
+    explicitFalseLabel.SetSize(200, 50);
+    explicitFalseLabel.SetStyledText("Hello World", {
+        { 0, 5, SpanStyle{ .family = "Segoe UI", .weight = 700, .foreground = Color::Red(),  .strikethrough = false, .underline = false } },
+        { 6, 5, SpanStyle{ .family = "Consolas", .weight = 400, .foreground = Color::Blue(), .strikethrough = false, .underline = false } }
+    });
+
+    CommandBuffer cmdsBase;
+    PaintContext ctxBase(cmdsBase, backend);
+    baseLabel.Paint(ctxBase, 0, 0);
+
+    CommandBuffer cmdsFalse;
+    PaintContext ctxFalse(cmdsFalse, backend);
+    explicitFalseLabel.Paint(ctxFalse, 0, 0);
+
+    EXPECT_EQ(cmdsBase.size(), cmdsFalse.size());
+    for (const auto& cmd : cmdsFalse) {
+        EXPECT_FALSE(std::holds_alternative<DrawRectCommand>(cmd));
+    }
+
+    // 仅变更 strikethrough / underline 必须刷新 m_prefRuns 缓存
+    FixedSpanBgMeasurer measurer;
+    TestableStyledLabel label;
+    label.SetMeasurer(&measurer);
+    label.SetSize(200, 40);
+    label.SetStyledText("link", { TextSpan{ 0, 4, SpanStyle{ .underline = false } } });
+
+    CommandBuffer c1;
+    PaintContext p1(c1, measurer);
+    label.Paint(p1, 0, 0);
+    int rect1 = 0;
+    for (const auto& cmd : c1) if (std::holds_alternative<DrawRectCommand>(cmd)) ++rect1;
+    EXPECT_EQ(rect1, 0);
+
+    label.SetStyledText("link", { TextSpan{ 0, 4, SpanStyle{ .underline = true } } });
+    CommandBuffer c2;
+    PaintContext p2(c2, measurer);
+    label.Paint(p2, 0, 0);
+    int rect2 = 0;
+    for (const auto& cmd : c2) if (std::holds_alternative<DrawRectCommand>(cmd)) ++rect2;
+    EXPECT_EQ(rect2, 1);
+}
+
+// ── Phase 50 T50-3：Label 单行/折行 HitTestCodepoint / HitTestSpan / GetCursorAt / SetOnSpanClick ──
+void Test50SpanHitTestCursorAndClick()
+{
+    Application app;
+    auto ownedMeasurer = std::make_unique<FixedSpanBgMeasurer>(); // base=10px/cp, lh=20
+    RenderServices services{
+        std::make_unique<GDIBackend>(),
+        std::move(ownedMeasurer)
+    };
+    Window& window = app.Create("ECDI_T50_LabelInteract", 320, 200, std::move(services));
+
+    // ① 单行 Label（含 CJK UTF-8 多字节 + 粗体无 id span + 链接 span）
+    auto owned = std::make_unique<Label>();
+    Label* label = owned.get();
+    label->SetPosition(10, 20);
+    label->SetSize(260, 40); // single line vertical center: startPos.y = (40 - 20)/2 = 10
+    label->SetFont(Font{ 14.0f, "Consolas", 400 });
+    // "中文 abcd 测试" -> 码点: 0:'中' 1:'文' 2:' ' 3:'a' 4:'b' 5:'c' 6:'d' 7:' ' 8:'测' 9:'试' (10 cps, 100px wide)
+    label->SetStyledText("中文 abcd 测试", {
+        TextSpan{ 0, 2, SpanStyle{ .weight = 700 } }, // 纯样式，id 为空
+        TextSpan{ 3, 4, SpanStyle{ .foreground = Color::Blue(), .underline = true, .cursor = CursorShape::Hand }, "https://example.com" }
+    });
+
+    std::vector<SpanHit> clicks;
+    label->SetOnSpanClick([&](const SpanHit& hit) {
+        clicks.push_back(hit);
+    });
+    window.GetRootWidget().AddChild(std::move(owned));
+
+    // 坐标命中验证（局部坐标 y=15 在 [10, 30) 行框内）
+    EXPECT_FALSE(label->HitTestCodepoint(Point{ -1.0f, 15.0f }).has_value());
+    EXPECT_FALSE(label->HitTestCodepoint(Point{ 150.0f, 15.0f }).has_value());
+    EXPECT_FALSE(label->HitTestCodepoint(Point{ 35.0f, 5.0f }).has_value());
+    EXPECT_FALSE(label->HitTestCodepoint(Point{ 35.0f, 35.0f }).has_value());
+
+    const auto cpCjk = label->HitTestCodepoint(Point{ 15.0f, 15.0f });
+    EXPECT_TRUE(cpCjk.has_value() && *cpCjk == 1u);
+    const auto spanBold = label->HitTestSpan(Point{ 15.0f, 15.0f });
+    EXPECT_TRUE(spanBold.has_value() && spanBold->id.empty());
+
+    const auto hitLink = label->HitTestSpan(Point{ 45.0f, 15.0f }); // cp 4 ('b')
+    EXPECT_TRUE(hitLink.has_value());
+    if (hitLink) {
+        EXPECT_EQ(hitLink->cpIndex, 4u);
+        EXPECT_EQ(hitLink->startCp, 3u);
+        EXPECT_EQ(hitLink->cpCount, 4u);
+        EXPECT_EQ(hitLink->id, std::string("https://example.com"));
+    }
+
+    // 光标查询：控件局部 GetCursorAt + Window::OnQueryCursor
+    EXPECT_TRUE(label->GetCursorAt(45, 15) == CursorShape::Hand);
+    EXPECT_TRUE(label->GetCursorAt(15, 15) == CursorShape::Arrow); // 粗体无 cursor 覆盖
+    EXPECT_TRUE(label->GetCursorAt(150, 15) == CursorShape::Arrow); // 空白处
+    EXPECT_TRUE(static_cast<const PlatformWindowHost&>(window).OnQueryCursor(10 + 45, 20 + 15) == CursorShape::Hand);
+    EXPECT_TRUE(static_cast<const PlatformWindowHost&>(window).OnQueryCursor(10 + 15, 20 + 15) == CursorShape::Arrow);
+
+    // 通过真实 Application 事件链测试点击（窗口坐标 = label 绝对坐标 + 局部坐标）
+    {
+        // 点击链接 [3, 7) -> 触发一次回调并消费事件
+        MouseButtonDownEvent down(&window, 10 + 45, 20 + 15, MouseButton::Left);
+        MouseButtonUpEvent up(&window, 10 + 55, 20 + 15, MouseButton::Left);
+        app.OnEvent(down);
+        app.OnEvent(up);
+        EXPECT_TRUE(down.IsHandled());
+        EXPECT_TRUE(up.IsHandled());
+        EXPECT_EQ(clicks.size(), 1u);
+        if (clicks.size() == 1u) {
+            EXPECT_EQ(clicks[0].id, std::string("https://example.com"));
+            EXPECT_EQ(clicks[0].cpIndex, 5u);
+        }
+
+        // 拖出链接再松开 -> 不触发回调
+        MouseButtonDownEvent dragDown(&window, 10 + 45, 20 + 15, MouseButton::Left);
+        MouseButtonUpEvent dragUp(&window, 10 + 150, 20 + 15, MouseButton::Left);
+        app.OnEvent(dragDown);
+        app.OnEvent(dragUp);
+        EXPECT_TRUE(dragDown.IsHandled());
+        EXPECT_TRUE(dragUp.IsHandled());
+        EXPECT_EQ(clicks.size(), 1u);
+
+        // 点击纯样式粗体（id 为空）-> 不触发也不消费
+        MouseButtonDownEvent boldDown(&window, 10 + 15, 20 + 15, MouseButton::Left);
+        MouseButtonUpEvent boldUp(&window, 10 + 15, 20 + 15, MouseButton::Left);
+        app.OnEvent(boldDown);
+        app.OnEvent(boldUp);
+        EXPECT_FALSE(boldDown.IsHandled());
+        EXPECT_FALSE(boldUp.IsHandled());
+        EXPECT_EQ(clicks.size(), 1u);
+
+        // 右键点击链接 -> 不触发
+        MouseButtonDownEvent rightDown(&window, 10 + 45, 20 + 15, MouseButton::Right);
+        MouseButtonUpEvent rightUp(&window, 10 + 45, 20 + 15, MouseButton::Right);
+        app.OnEvent(rightDown);
+        app.OnEvent(rightUp);
+        EXPECT_EQ(clicks.size(), 1u);
+    }
+
+    // ② 回调内重入更新 SetStyledText 与清空回调安全性
+    label->SetOnSpanClick([&](const SpanHit& hit) {
+        clicks.push_back(hit);
+        label->SetStyledText("updated", {});
+        label->SetOnSpanClick({});
+    });
+    {
+        MouseButtonDownEvent down(&window, 10 + 45, 20 + 15, MouseButton::Left);
+        MouseButtonUpEvent up(&window, 10 + 45, 20 + 15, MouseButton::Left);
+        app.OnEvent(down);
+        app.OnEvent(up);
+        EXPECT_TRUE(up.IsHandled());
+        EXPECT_EQ(clicks.size(), 2u);
+        EXPECT_EQ(label->GetText(), std::string("updated"));
+    }
+
+    // ③ 折行 Label：同一 span 跨两行均可命中、光标为 Hand、点击正常触发
+    label->SetWordWrap(true);
+    label->SetSize(60, 100); // 2 lines: y=[30,50), [50,70)
+    label->SetStyledText("abcde fghij", {
+        TextSpan{ 2, 7, SpanStyle{ .underline = true, .cursor = CursorShape::Hand }, "wrap-link" }
+    });
+    clicks.clear();
+    label->SetOnSpanClick([&](const SpanHit& hit) { clicks.push_back(hit); });
+    EXPECT_TRUE(label->GetCursorAt(25, 35) == CursorShape::Hand); // line0 "cde" [2,5)
+    EXPECT_TRUE(label->GetCursorAt(15, 55) == CursorShape::Hand); // line1 "fgh" [6,9)
+    EXPECT_TRUE(label->GetCursorAt(5, 35) == CursorShape::Arrow); // line0 "ab" [0,2)
+    {
+        MouseButtonDownEvent down(&window, 10 + 15, 20 + 55, MouseButton::Left);
+        MouseButtonUpEvent up(&window, 10 + 15, 20 + 55, MouseButton::Left);
+        app.OnEvent(down);
+        app.OnEvent(up);
+        EXPECT_EQ(clicks.size(), 1u);
+        if (clicks.size() == 1u) {
+            EXPECT_EQ(clicks[0].id, std::string("wrap-link"));
+        }
+    }
+
+    window.Release();
+}
+
 void ECDI::Test::RegisterWidgetTests()
 {
     GetTestRegistry().Add("Widget.PanelPaint", &TestPanelPaint);
@@ -3857,4 +4201,8 @@ void ECDI::Test::RegisterWidgetTests()
     // ── ★ Phase 49：焦点视觉开关契约（T49-9, T49-10）──
     GetTestRegistry().Add("Widget.ShowFocusRectSetterContract",        &Test49ShowFocusRectSetterContract);      // T49-9
     GetTestRegistry().Add("Widget.ButtonAndTextBoxFocusRectToggle",    &Test49ButtonAndTextBoxFocusRectToggle);  // T49-10
+    // ── ★ Phase 50：SpanStyle 文本装饰与行内 span 交互命中（T50-1, T50-2, T50-3）──
+    GetTestRegistry().Add("TextWidget.SpanDecorationsAlignAndWrap",    &Test50SpanDecorationsAlignAndWrap);      // T50-1
+    GetTestRegistry().Add("TextWidget.SpanDecorationsNegativeControl", &Test50SpanDecorationsNegativeControl);  // T50-2
+    GetTestRegistry().Add("TextWidget.SpanHitTestCursorAndClick",      &Test50SpanHitTestCursorAndClick);        // T50-3
 }

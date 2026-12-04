@@ -711,7 +711,12 @@ void Window::OnCaptureLost(){
 CursorShape Window::OnQueryCursor(int x, int y) const noexcept{
 
 	Widget* hit = HitTestWindow(x, y);
-	return (hit != nullptr) ? hit->GetCursor() : CursorShape::Arrow;
+	if (hit == nullptr){
+		return CursorShape::Arrow;
+	}
+	const Point abs = hit->GetAbsolutePosition();
+	return hit->GetCursorAt(x - static_cast<int>(std::lround(abs.x)),
+	                        y - static_cast<int>(std::lround(abs.y)));
 
 }
 

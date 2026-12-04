@@ -11,6 +11,7 @@
 #include <optional>                  // ★ Phase 44：RunSlice::color（P1-1 基色解耦）
 
 #include <cstdint>   // ★ Phase 40：码点→字节偏移表的半宽表项（std::uint32_t）
+#include <functional>
 #include <string>
 #include <vector>   // ★ Phase 29 批二（D29-C）：TextLayout::lines（布局零 substr——行 = 码点区间）
 
@@ -89,6 +90,24 @@ public:
 	/// @brief 断行开关查询（★ Phase 29 批二 △5——公共 API +1 对的后半）
 	[[nodiscard]] bool IsWordWrap() const noexcept;
 
+	// ── Phase 50：行内 span 坐标命中、悬停光标覆盖与点击回调 ──
+
+	using SpanClickCallback = std::function<void(const SpanHit&)>; ///< 行内 span 点击回调类型
+
+	/// @brief 注册行内 span 点击回调（覆盖式：传空 = 解除注册）
+	void SetOnSpanClick(SpanClickCallback callback);
+
+	/// @brief 按控件局部坐标命中测试码点索引（Phase 50）
+	/// @return 落在字符行框及字形 advance 盒内返回全局码点索引；空白区或越界返回 std::nullopt
+	[[nodiscard]] virtual std::optional<std::size_t> HitTestCodepoint(Point localPos) const;
+
+	/// @brief 按控件局部坐标命中测试激活的 TextSpan（Phase 50）
+	/// @return 命中且该码点落在激活 span 内返回 SpanHit；否则返回 std::nullopt
+	[[nodiscard]] std::optional<SpanHit> HitTestSpan(Point localPos) const;
+
+	/// @brief 按控件局部坐标查询悬停光标形态（Phase 50：命中带 cursor 覆盖的 span 时返回该光标）
+	[[nodiscard]] CursorShape GetCursorAt(int localX, int localY) const noexcept override;
+
 protected:
 
 	/// @brief 文本绘制位置（B3：对齐策略虚方法，不写死）
@@ -126,12 +145,14 @@ protected:
 	///          派生类只**读**输出；`GetTextLayout` / `IsWrapLayoutActive` / `BlockWidth` / 全部缓存字段仍 private。
 	/// @brief 单行内的样式渲染切片（Phase 44，P1-1 基色解耦模型）
 	struct RunSlice {
-		std::size_t          startCp;    ///< 切片起始码点索引
-		std::size_t          cpCount;    ///< 切片码点数
-		float                width;      ///< 切片测量宽度
-		Font                 font;       ///< 生效字体（族 + 字重 + 斜体 + 字号）
-		std::optional<Color> color;      ///< 切片前景色（std::nullopt 表示继承基色，绘制期解析）
-		std::optional<Color> background; ///< 切片背景底色（std::nullopt 表示不绘制底色）
+		std::size_t          startCp;               ///< 切片起始码点索引
+		std::size_t          cpCount;               ///< 切片码点数
+		float                width;                 ///< 切片测量宽度
+		Font                 font;                  ///< 生效字体（族 + 字重 + 斜体 + 字号）
+		std::optional<Color> color;                 ///< 切片前景色（std::nullopt 表示继承基色，绘制期解析）
+		std::optional<Color> background;            ///< 切片背景底色（std::nullopt 表示不绘制底色）
+		bool                 strikethrough = false; ///< 是否绘制删除线（Phase 50）
+		bool                 underline     = false; ///< 是否绘制下划线（Phase 50）
 	};
 
 	struct TextLine{
@@ -251,6 +272,46 @@ protected:
 	    const std::vector<RunSlice>& runs, float startX, float lineY,
 	    const Color& baseColor, bool lineBoxActive, float boxAscent) const;
 
+	/// @brief 发射整行 styled runs 文本装饰（strikethrough / underline，Phase 50，三通路复用）
+	static void EmitRunDecorations(
+	    PaintContext& ctx, TextMeasurer& measurer,
+	    const std::vector<RunSlice>& runs, float startX, float lineY, float lineHeight,
+	    const Color& baseColor, bool lineBoxActive, float boxAscent);
+
+	/// @brief 按码点索引二分查找激活的 TextSpan（Phase 50）
+	[[nodiscard]] const TextSpan* FindSpanAtCodepoint(std::size_t cpIndex) const noexcept;
+
+	/// @brief 是否存在设置了 cursor 覆盖且非空的 span（Phase 50：用于 GetCursorAt 快路径剪枝）
+	[[nodiscard]] bool HasCursorOverrideSpans() const noexcept { return m_hasCursorSpans; }
+
+	/// @brief 在已建好偏移表的 runs 序列上按行内局部 X 定位码点（Phase 50，O(log N) 二分）
+	[[nodiscard]] std::optional<std::size_t> HitTestRunsX(
+	    TextMeasurer& measurer, const std::string& textSource,
+	    const std::vector<RunSlice>& runs, float innerX) const;
+
+	/// @brief 在已建好偏移表的纯文本区间 [startCp, endCp) 上按行内局部 X 定位码点（Phase 50，O(log N) 二分）
+	[[nodiscard]] std::optional<std::size_t> HitTestPlainRangeX(
+	    TextMeasurer& measurer, const std::string& textSource, const Font& font,
+	    std::size_t startCp, std::size_t endCp, float innerX) const;
+
+	void OnMouseButtonDown(const MouseButtonDownEvent& event) override;
+	void OnMouseButtonUp(const MouseButtonUpEvent& event) override;
+
+	/// @brief 行内 span 点击虚方法（D4 RaiseXxx 分离模式，Phase 50）
+	virtual void OnSpanClick(const SpanHit& hit);
+
+	/// @brief 行内 span 点击通知唯一出口
+	void RaiseSpanClick(const SpanHit& hit);
+
+	/// @brief 记录左键按下时命中的可交互 span（非空 id）；返回是否命中可交互 span
+	bool BeginSpanPress(Point localPos);
+
+	/// @brief 校验抬起并触发 span 点击；返回是否属于一次已跟踪的 span 按下（用于事件消费）
+	bool CompleteSpanPress(Point localPos, bool allowFire, bool checkDragThreshold);
+
+	/// @brief 清除正在跟踪的 span 按下状态
+	void ResetSpanPress() noexcept;
+
 	/// @brief 码点→字节偏移表：`m_cpByteOffsets[k]` = 第 k 个码点的首字节偏移
 	/// @details `size() == count + 1`（`count` 是 **`SequenceLength` 空间**的码点数，**不是** `cps.size()`）；
 	///          末项 = 最后一次步进后的字节位——★ **末段截断时可越过 `text.size()`**
@@ -282,6 +343,9 @@ private:   // ← ★ Phase 38：原 `:99` 的 private 区**从这一行起**（
 	///          这是把段落当整体的自然选择（短末行左对齐而非居中）。
 	[[nodiscard]] float BlockWidth(const TextLayout& layout) const noexcept;
 
+	/// @brief 懒建并复用单行 runs 缓存（DrawTextContent 与 HitTestCodepoint 共享同源）
+	[[nodiscard]] const std::vector<RunSlice>& EnsureSingleLineRuns(TextMeasurer& measurer) const;
+
 	// ── Phase 28 批二：preferred 结果指纹短路（D28-B——TextWidget 层闭环，不做 Widget 通用缓存）──
 	std::size_t m_textRevision = 0;      ///< 文本内容版本（`MarkTextChanged` 递增——唯一失效源之一）
 	mutable bool m_prefValid = false;    ///< 指纹是否已建立（首次 GetPreferredSize 恒 miss）
@@ -305,14 +369,26 @@ private:   // ← ★ Phase 38：原 `:99` 的 private 区**从这一行起**（
 	std::string           m_styledTextIdentity;     ///< 建立样式时的文本副本（C44-8：身份比对护栏）
 	std::size_t           m_styledTextRevision = 0; ///< 样式版本号（SetStyledText 递增）
 
-	// 非折行单行 runs 缓存（红线 2：保证 Paint 阶段 0 次额外测量，P1-2 补 DPI 维）
+	// 非折行单行 runs 缓存（红线 2：保证 Paint 阶段 0 次额外测量，P1-2 补 DPI 维；Phase 50 补 Font 维）
 	mutable std::vector<RunSlice> m_prefRuns;
 	mutable std::size_t           m_prefRunsRevision = 0;
 	mutable std::string           m_prefRunsIdentity;
 	mutable int                   m_prefRunsDpi = 0;
+	mutable Font                  m_prefRunsFont{};
 
 	// preferred 高度指纹缓存的 span 版本维
 	mutable std::size_t           m_prefSpanRevision = 0;
+
+	// ── ★ Phase 50：span 交互状态 ──
+	bool              m_hasCursorSpans         = false;
+	SpanClickCallback m_onSpanClick;
+	bool              m_spanPressActive        = false;
+	Point             m_spanPressDownPos{};
+	std::size_t       m_spanPressStartCp       = 0;
+	std::size_t       m_spanPressCpCount       = 0;
+	std::string       m_spanPressId;
+	std::size_t       m_spanPressTextRevision  = 0;
+	std::size_t       m_spanPressStyleRevision = 0;
 
 };
 

@@ -318,6 +318,14 @@ public:
 	///          （光标切换由平台层每次 WM_SETCURSOR 重查，无框架侧缓存可失配）。
 	[[nodiscard]] virtual CursorShape GetCursor() const noexcept{ return CursorShape::Arrow; }
 
+	/// @brief 按控件局部坐标查询悬停光标形态（Phase 50：支持行内 span 级光标覆盖）
+	/// @details 默认转发至坐标无关的 GetCursor()；TextWidget/TextBox override 后可按命中的 span 返回 CursorShape::Hand 等。
+	[[nodiscard]] virtual CursorShape GetCursorAt(int localX, int localY) const noexcept {
+		(void)localX;
+		(void)localY;
+		return GetCursor();
+	}
+
 	// ── Focus ──────────────────────────────────────
 
 	/// @brief 是否可以获得键盘焦点

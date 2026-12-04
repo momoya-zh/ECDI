@@ -10,12 +10,20 @@
 #include "ECDI/Core/Image.h"
 #include "ECDI/Core/Logger.h"
 #include "ECDI/Core/Point.h"
+#include "ECDI/Render/PaintContext.h"
+#include "ECDI/Render/Renderer.h"
+#include "ECDI/Widget/Label.h"
 #include "Platform/Win32/Win32FontSource.h"
 #include "Platform/Win32/Win32RenderContext.h"
 #include "Render/FontEngine.h"
+#include "Render/FreeTypeTextMeasurer.h"
+#include "Render/GDIBackend.h"
+#include "Render/GDITextMeasurer.h"
 #include "Render/GLGlyphAtlas.h"
 #include "Render/GLRenderer.h"
 #include "Tests/TestWindowHelpers.h"
+
+#include <algorithm>
 
 #include <cmath>
 #include <cstddef>
@@ -1080,6 +1088,228 @@ void Test49GLBackendDrawImageModulationAndCacheOrthogonality()
     EXPECT_FALSE(renderer.CaptureBackbufferRGBA(fw, fh, fb));   // EndFrame 后读取必须失败
 }
 
+// ── Phase 50 T50-6：GDI / GL 双后端像素验证（strikethrough / underline 连续实心条 + 负对照逐像素一致）──
+void Test50SpanDecorationsDualBackendParityAndNegControl()
+{
+    const Font font{ 16.0f, "Consolas", 400, false };
+    const std::string text = "A A B B C C";
+    const Color red   = Color::FromRGBA8(255, 0, 0);
+    const Color blue  = Color::FromRGBA8(0, 0, 255);
+    const Color green = Color::FromRGBA8(0, 180, 0);
+
+    const std::vector<TextSpan> decoratedSpans = {
+        TextSpan{ 0, 3, SpanStyle{ .foreground = red,   .strikethrough = true } },
+        TextSpan{ 4, 3, SpanStyle{ .foreground = blue,  .underline     = true } },
+        TextSpan{ 8, 3, SpanStyle{ .foreground = green } } // 负对照：无装饰
+    };
+    const std::vector<TextSpan> plainSpans = {
+        TextSpan{ 0, 3, SpanStyle{ .foreground = red } },
+        TextSpan{ 4, 3, SpanStyle{ .foreground = blue } },
+        TextSpan{ 8, 3, SpanStyle{ .foreground = green } }
+    };
+
+    auto verifyFramebuffer = [](const std::vector<std::uint8_t>& decoFb,
+                                const std::vector<std::uint8_t>& plainFb,
+                                int fw, int fh,
+                                float xAStart, float xAEnd,
+                                float xBStart, float xBEnd,
+                                float xCStart, float xCEnd,
+                                float yTop, float yBot) {
+        auto pixelIdx = [fw](int x, int y) -> std::size_t {
+            return (static_cast<std::size_t>(y) * static_cast<std::size_t>(fw) + static_cast<std::size_t>(x)) * 4u;
+        };
+        const int iy0 = (std::max)(0, static_cast<int>(std::floor(yTop)));
+        const int iy1 = (std::min)(fh, static_cast<int>(std::ceil(yBot)));
+
+        // ① 负对照 "C C" 区域逐像素完全一致
+        const int cx0 = (std::max)(0, static_cast<int>(std::ceil(xCStart)));
+        const int cx1 = (std::min)(fw, static_cast<int>(std::floor(xCEnd)));
+        bool negIdentical = (cx1 > cx0 && iy1 > iy0);
+        for (int y = iy0; y < iy1 && negIdentical; ++y) {
+            for (int x = cx0; x < cx1; ++x) {
+                const std::size_t idx = pixelIdx(x, y);
+                if (decoFb[idx + 0] != plainFb[idx + 0] ||
+                    decoFb[idx + 1] != plainFb[idx + 1] ||
+                    decoFb[idx + 2] != plainFb[idx + 2]) {
+                    negIdentical = false;
+                    break;
+                }
+            }
+        }
+        EXPECT_TRUE(negIdentical);
+
+        // ② "A A" 中间空格带存在至少一行连续红色像素（strikethrough），且 undecorated 为纯白
+        const int axMid0 = static_cast<int>(std::floor(xAStart + (xAEnd - xAStart) * 0.38f));
+        const int axMid1 = static_cast<int>(std::ceil(xAStart + (xAEnd - xAStart) * 0.62f));
+        bool foundStrikeRow = false;
+        for (int y = iy0; y < iy1; ++y) {
+            bool rowRed = (axMid1 > axMid0);
+            bool plainWhite = true;
+            for (int x = axMid0; x < axMid1; ++x) {
+                const std::size_t idx = pixelIdx(x, y);
+                if (!(decoFb[idx + 0] > 230 && decoFb[idx + 1] < 30 && decoFb[idx + 2] < 30)) {
+                    rowRed = false;
+                }
+                if (!(plainFb[idx + 0] > 245 && plainFb[idx + 1] > 245 && plainFb[idx + 2] > 245)) {
+                    plainWhite = false;
+                }
+            }
+            if (rowRed && plainWhite) {
+                foundStrikeRow = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(foundStrikeRow);
+
+        // ③ "B B" 中间空格带存在至少一行连续蓝色像素（underline），且 undecorated 为纯白
+        const int bxMid0 = static_cast<int>(std::floor(xBStart + (xBEnd - xBStart) * 0.38f));
+        const int bxMid1 = static_cast<int>(std::ceil(xBStart + (xBEnd - xBStart) * 0.62f));
+        bool foundUnderRow = false;
+        for (int y = iy0; y < iy1; ++y) {
+            bool rowBlue = (bxMid1 > bxMid0);
+            bool plainWhite = true;
+            for (int x = bxMid0; x < bxMid1; ++x) {
+                const std::size_t idx = pixelIdx(x, y);
+                if (!(decoFb[idx + 2] > 230 && decoFb[idx + 0] < 30 && decoFb[idx + 1] < 30)) {
+                    rowBlue = false;
+                }
+                if (!(plainFb[idx + 0] > 245 && plainFb[idx + 1] > 245 && plainFb[idx + 2] > 245)) {
+                    plainWhite = false;
+                }
+            }
+            if (rowBlue && plainWhite) {
+                foundUnderRow = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(foundUnderRow);
+    };
+
+    // ── Part 1：GL 后端 ──
+    {
+        ECDI::Test::HiddenGLWindow win(L"ECDI_T50_GL_Deco", 240, 80);
+        EXPECT_TRUE(win.Hwnd() != nullptr);
+
+        auto engine = std::make_shared<FontEngine>();
+        engine->SetFontSource(std::make_unique<Win32FontSource>());
+        engine->SetDpi(96);
+        GLRenderer renderer(engine);
+        renderer.Initialize(Win32RenderContext(win.Hwnd()));
+        if (renderer.IsReady()) {
+            FreeTypeTextMeasurer ftMeasurer(engine);
+            Label label;
+            label.SetPosition(10, 10);
+            label.SetSize(220, 60);
+            label.SetFont(font);
+
+            auto renderGL = [&](const std::vector<TextSpan>& spans, std::vector<std::uint8_t>& fb, int& fw, int& fh) {
+                label.SetStyledText(text, spans);
+                CommandBuffer cmds;
+                PaintContext ctx(cmds, ftMeasurer);
+                label.Paint(ctx, 0, 0);
+                renderer.BeginFrame(Color::White());
+                Renderer r(renderer);
+                r.Execute(cmds, 1.0f);
+                EXPECT_TRUE(renderer.CaptureBackbufferRGBA(fw, fh, fb));
+                renderer.EndFrame();
+            };
+
+            std::vector<std::uint8_t> decoFb, plainFb;
+            int fw = 0, fh = 0;
+            renderGL(decoratedSpans, decoFb, fw, fh);
+            renderGL(plainSpans, plainFb, fw, fh);
+
+            const float wA = ftMeasurer.MeasureText(font, "A A").width;
+            const float wGap1 = ftMeasurer.MeasureText(font, " ").width;
+            const float wB = ftMeasurer.MeasureText(font, "B B").width;
+            const float wGap2 = ftMeasurer.MeasureText(font, " ").width;
+            const float wC = ftMeasurer.MeasureText(font, "C C").width;
+            const float xA0 = 10.0f;
+            const float xB0 = xA0 + wA + wGap1;
+            const float xC0 = xB0 + wB + wGap2;
+            verifyFramebuffer(decoFb, plainFb, fw, fh,
+                              xA0, xA0 + wA, xB0, xB0 + wB, xC0, xC0 + wC,
+                              10.0f, 70.0f);
+        } else {
+            Logger::Log(LogLevel::Warning,
+                        L"[T50-6 guard] WGL initialization unavailable; skipping GL pixel assertions");
+        }
+    }
+
+    // ── Part 2：GDI 后端 ──
+    {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"ECDI_T50_GDI_Deco";
+        if (!RegisterClassW(&wc)) {
+            EXPECT_EQ(GetLastError(), ERROR_CLASS_ALREADY_EXISTS);
+        }
+        const int screenW = GetSystemMetrics(SM_CXSCREEN);
+        HWND hwnd = CreateWindowExW(0, L"ECDI_T50_GDI_Deco", L"ECDI_T50_GDI_Deco", WS_POPUP,
+                                    screenW - 260, 10, 240, 80, nullptr, nullptr, wc.hInstance, nullptr);
+        EXPECT_TRUE(hwnd != nullptr);
+        if (hwnd) {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            const float dpiScale = static_cast<float>(GetDpiForWindow(hwnd)) / 96.0f;
+            GDITextMeasurer gdiMeasurer;
+            gdiMeasurer.Initialize(Win32RenderContext(hwnd));
+            GDIBackend backend;
+            backend.Initialize(Win32RenderContext(hwnd));
+            Renderer renderer(backend);
+
+            Label label;
+            label.SetPosition(10, 10);
+            label.SetSize(220, 60);
+            label.SetFont(font);
+
+            auto renderGDI = [&](const std::vector<TextSpan>& spans, std::vector<std::uint8_t>& fb) {
+                label.SetStyledText(text, spans);
+                CommandBuffer cmds;
+                PaintContext ctx(cmds, gdiMeasurer);
+                label.Paint(ctx, 0, 0);
+                InvalidateRect(hwnd, nullptr, FALSE);
+                renderer.BeginFrame(Color::White());
+                renderer.Execute(cmds, dpiScale);
+                renderer.EndFrame();
+
+                fb.assign(240u * 80u * 4u, 255u);
+                HDC dc = GetDC(hwnd);
+                for (int y = 0; y < 80; ++y) {
+                    for (int x = 0; x < 240; ++x) {
+                        const COLORREF c = GetPixel(dc, x, y);
+                        if (c != CLR_INVALID) {
+                            const std::size_t idx = (static_cast<std::size_t>(y) * 240u + static_cast<std::size_t>(x)) * 4u;
+                            fb[idx + 0] = GetRValue(c);
+                            fb[idx + 1] = GetGValue(c);
+                            fb[idx + 2] = GetBValue(c);
+                            fb[idx + 3] = 255u;
+                        }
+                    }
+                }
+                ReleaseDC(hwnd, dc);
+            };
+
+            std::vector<std::uint8_t> decoFb, plainFb;
+            renderGDI(decoratedSpans, decoFb);
+            renderGDI(plainSpans, plainFb);
+
+            const float wA = gdiMeasurer.MeasureText(font, "A A").width * dpiScale;
+            const float wGap1 = gdiMeasurer.MeasureText(font, " ").width * dpiScale;
+            const float wB = gdiMeasurer.MeasureText(font, "B B").width * dpiScale;
+            const float wGap2 = gdiMeasurer.MeasureText(font, " ").width * dpiScale;
+            const float wC = gdiMeasurer.MeasureText(font, "C C").width * dpiScale;
+            const float xA0 = 10.0f * dpiScale;
+            const float xB0 = xA0 + wA + wGap1;
+            const float xC0 = xB0 + wB + wGap2;
+            verifyFramebuffer(decoFb, plainFb, 240, 80,
+                              xA0, xA0 + wA, xB0, xB0 + wB, xC0, xC0 + wC,
+                              10.0f * dpiScale, 70.0f * dpiScale);
+            DestroyWindow(hwnd);
+        }
+    }
+}
+
 void ECDI::Test::RegisterGLBackendTests()
 {
     GetTestRegistry().Add("GLBackend.AtlasShelfAllocation", &Test26AtlasShelfAllocation);      // T26-7
@@ -1101,4 +1331,5 @@ void ECDI::Test::RegisterGLBackendTests()
     GetTestRegistry().Add("GLBackend.OversizedLineAndArcDirectRender",       &TestGLOversizedLineAndArcDirectRender);
     GetTestRegistry().Add("GLBackend.QuantizeFloorAndTextClipCulling",       &TestGLQuantizeFloorAndTextClipCulling);
     GetTestRegistry().Add("GLBackend.DrawImageModulationAndCacheOrthogonality", &Test49GLBackendDrawImageModulationAndCacheOrthogonality); // T49-4
+    GetTestRegistry().Add("GLBackend.SpanDecorationsDualBackendParityAndNegControl", &Test50SpanDecorationsDualBackendParityAndNegControl); // T50-6
 }

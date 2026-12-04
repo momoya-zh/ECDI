@@ -1325,11 +1325,14 @@ void TextBox::OnMouseButtonDown(const MouseButtonDownEvent& event){
 		}
 	}
 	const Point abs = GetAbsolutePosition();
+	const Point localPos{
+		static_cast<float>(event.GetMouseX()) - abs.x,
+		static_cast<float>(event.GetMouseY()) - abs.y
+	};
 	// 8.5.2：双击（平台层系统判定——WM_LBUTTONDBLCLK）→ 选词（GetWordBounds）
 	if (event.IsDoubleClick()){
-		const size_t clickIndex = CaretIndexFromPosition(
-			Point{ static_cast<float>(event.GetMouseX()) - abs.x,
-			       static_cast<float>(event.GetMouseY()) - abs.y });
+		ResetSpanPress();
+		const size_t clickIndex = CaretIndexFromPosition(localPos);
 		const auto [startCp, endCp] = GetWordBounds(clickIndex);
 		m_selectionAnchor = startCp;
 		m_caret = endCp;
@@ -1341,11 +1344,15 @@ void TextBox::OnMouseButtonDown(const MouseButtonDownEvent& event){
 		return;
 	}
 	// 8.5.2：多行坐标定位（CaretIndexFromPosition——Y 定行 + X 定行内 + 全局索引；替代单行 CaretIndexFromX）
-	m_caret = CaretIndexFromPosition(
-		Point{ static_cast<float>(event.GetMouseX()) - abs.x,
-		       static_cast<float>(event.GetMouseY()) - abs.y });
+	m_caret = CaretIndexFromPosition(localPos);
 	m_selectionAnchor = m_caret;   // 5.5.2：锚点 = 点击处（准备拖选）
 	m_mouseDown = true;            // 5.5.2：拖选进行中（Capture ≠ 拖选中，TextBox 内部状态）
+	if (event.GetButton() == MouseButton::Left){
+		BeginSpanPress(localPos);
+	}
+	else{
+		ResetSpanPress();
+	}
 	Invalidate();
 	SyncTextInputCaret();   // 5.6 v1.0.3：点击定位 → 更新插入点
 	ResetPreferredColumn();   // 8.5.2 补全：点击定位后重置目标列（Up/Down 的基准 = 点击处）
@@ -1367,8 +1374,19 @@ void TextBox::OnMouseMove(const MouseMoveEvent& event){
 	EnsureCaretVisible();   // 9.5 R1 修复：拖选跟手滚动（拖出右缘视口跟滚——"往右选中时滚动"）
 }
 
-void TextBox::OnMouseButtonUp(const MouseButtonUpEvent&){
+void TextBox::OnMouseButtonUp(const MouseButtonUpEvent& event){
 	m_mouseDown = false;   // 结束拖选（保留选择）
+	if (event.GetButton() == MouseButton::Left){
+		const Point abs = GetAbsolutePosition();
+		const Point localPos{
+			static_cast<float>(event.GetMouseX()) - abs.x,
+			static_cast<float>(event.GetMouseY()) - abs.y
+		};
+		CompleteSpanPress(localPos, /*allowFire=*/!HasSelection(), /*checkDragThreshold=*/true);
+	}
+	else{
+		ResetSpanPress();
+	}
 }
 
 void TextBox::OnKeyDown(const KeyDownEvent& event){
@@ -1673,6 +1691,8 @@ void TextBox::OnPaint(PaintContext& ctx, int x, int y){
 		{
 			EmitRunTexts(ctx, measurer, textSource, lineRuns, viewX, lineY,
 			             TextWidget::m_style.foreground.value, lineBoxActive, boxA);
+			EmitRunDecorations(ctx, measurer, lineRuns, viewX, lineY, lineH,
+			                   TextWidget::m_style.foreground.value, lineBoxActive, boxA);
 		}
 		else
 		{
@@ -1712,6 +1732,92 @@ void TextBox::OnPaint(PaintContext& ctx, int x, int y){
 	}
 
 	ctx.PopClip();   // 9.5 R1 修复：背景区 Clip 出栈（与 OnPaint 内 PushClip 严格配对）
+}
+
+CursorShape TextBox::GetCursorAt(int localX, int localY) const noexcept{
+	if (m_mouseDown){
+		return GetCursor();
+	}
+	return TextWidget::GetCursorAt(localX, localY);
+}
+
+std::optional<std::size_t> TextBox::HitTestCodepoint(Point localPos) const{
+	if (m_text.empty()){
+		return std::nullopt;
+	}
+	TextMeasurer* measurer = ResolveMeasurer();
+	if (measurer == nullptr){
+		return std::nullopt;
+	}
+
+	if (m_vBar != nullptr && m_vBar->IsVisible()){
+		const Rect& barGeo = m_vBar->GetGeometry();
+		if (localPos.x >= barGeo.x && localPos.x < barGeo.x + barGeo.width
+		    && localPos.y >= barGeo.y && localPos.y < barGeo.y + barGeo.height){
+			return std::nullopt;
+		}
+	}
+
+	const_cast<TextBox*>(this)->RecalculateLines();
+	if (m_lines.empty()){
+		return std::nullopt;
+	}
+
+	const float insetX  = GetTextLeftInset();
+	const float areaTop = insetX;
+	const float clipW   = IsWrapActive()
+		? static_cast<float>(GetWidth()) - m_style.padding.value * 2.0f
+		: GetTextAreaWidth();
+	const float areaH   = GetTextAreaHeight();
+	if (clipW <= 0.0f || areaH <= 0.0f){
+		return std::nullopt;
+	}
+	if (localPos.x < insetX || localPos.x >= insetX + clipW
+	    || localPos.y < areaTop || localPos.y >= areaTop + areaH){
+		return std::nullopt;
+	}
+
+	const float lineH = GetLineHeight();
+	if (lineH <= 0.0f){
+		return std::nullopt;
+	}
+	const float logicalY = localPos.y - GetTextTopInset() + m_scrollOffsetY;
+	if (logicalY < 0.0f){
+		return std::nullopt;
+	}
+	const std::size_t lineIndex = static_cast<std::size_t>(logicalY / lineH);
+	if (lineIndex >= m_lines.size()){
+		return std::nullopt;
+	}
+
+	const float innerX = localPos.x - insetX + m_scrollOffsetX;
+	if (innerX < 0.0f){
+		return std::nullopt;
+	}
+
+	const auto [startCp, drawEndCp] = LineDrawRange(lineIndex);
+	if (startCp >= drawEndCp){
+		return std::nullopt;
+	}
+
+	std::string displayStorage;
+	const std::string& textSource = (m_echoMode == EchoMode::Normal)
+		? m_text
+		: (displayStorage = BuildDisplayText());
+	EnsureCpByteOffsets(textSource);
+
+	if (SpansActiveForLayout()){
+		const std::vector<RunSlice>& cachedRuns = m_lines[lineIndex].runs;
+		if (!cachedRuns.empty()){
+			return HitTestRunsX(*measurer, textSource, cachedRuns, innerX);
+		}
+		const std::vector<RunSlice> lineRuns = BuildRunsForRange(
+		    *measurer, textSource, m_cpByteOffsets, startCp, drawEndCp);
+		return HitTestRunsX(*measurer, textSource, lineRuns, innerX);
+	}
+
+	return HitTestPlainRangeX(*measurer, textSource, TextWidget::m_style.font.value,
+	                          startCp, drawEndCp, innerX);
 }
 
 }
