@@ -1,4 +1,4 @@
-#include "ECDI/Animation/Easing.h"
+﻿#include "ECDI/Animation/Easing.h"
 
 #include "ECDI/Core/ECDIAssert.h"
 

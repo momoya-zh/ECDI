@@ -1,4 +1,4 @@
-#include "RunAllTests.h"
+﻿#include "RunAllTests.h"
 #include "TestFramework.h"
 
 #include <cstdio>
@@ -54,6 +54,7 @@ int ECDI::Test::RunAllTests()
     RegisterPlatformQuickfixTests();    // ★ #72 平台面快修（GL 失败态验证 / 光标 / WM_MOUSELEAVE）
     RegisterLayoutInvalidationTests();  // ★ Phase 41（#79）：帧级布局失效结算（批 0 只注册量具 T41-10）
     RegisterOverlayTests();             // ★ Phase 42（#81）：Window 级浮层根（批 0 负对照组 T42-1, T42-2）
+    RegisterApiErgonomicsTests();       // ★ Phase 51：API 易用性与移植前减债（T51-1..T51-8）
 
     TestRunner runner;
     runner.Run(GetTestRegistry());

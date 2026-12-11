@@ -206,6 +206,7 @@ install(FILES "${GENERATED_INCLUDE_DIR}/ECDI/Core/version.h"
 install(EXPORT ECDITargets NAMESPACE ECDI:: DESTINATION lib/cmake/ECDI)
 install(FILES "${CMAKE_BINARY_DIR}/cmake/ECDIConfig.cmake"
               "${CMAKE_BINARY_DIR}/ECDIConfigVersion.cmake"
+              "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ECDIGuiApp.cmake"
         DESTINATION lib/cmake/ECDI)
 
 # ★ 许可随安装前缀分发（合规）
@@ -252,6 +253,8 @@ configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ECDIConfig.cmake.in"
     "${CMAKE_BINARY_DIR}/cmake/ECDIConfig.cmake"
     INSTALL_DESTINATION lib/cmake/ECDI)
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ECDIGuiApp.cmake")
 
 # ── 应用（ModelProbe——第一个 example：链接 ECDI + 自有资源）──
 add_subdirectory(examples/ModelProbe)

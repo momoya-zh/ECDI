@@ -1,4 +1,4 @@
-#include "RunAllTests.h"
+﻿#include "RunAllTests.h"
 #include "TestFramework.h"
 
 #include "Platform/Win32/Win32FontSource.h"   // 字体源（平台实现——测试可直接 include 内部件）

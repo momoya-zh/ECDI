@@ -1,4 +1,4 @@
-#include "ECDI/Widget/TextBox.h"
+﻿#include "ECDI/Widget/TextBox.h"
 
 #include "ECDI/Animation/AnimationManager.h"
 #include "ECDI/Animation/Easing.h"

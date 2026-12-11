@@ -21,7 +21,7 @@ ECDI is a **teaching-first** framework: it exists so that anyone can learn how a
 
 ## Why ECDI
 
-Most hobby GUI projects stop at "a window with buttons". ECDI is built the way a real framework is built: strict layering, platform abstraction, a self-hosted test suite, and a library-first build — with every design decision documented (`docs/`, 234 design documents in Chinese).
+Most hobby GUI projects stop at "a window with buttons". ECDI is built the way a real framework is built: strict layering, platform abstraction, a self-hosted test suite, and a library-first build — with every design decision documented (`docs/`, 235 design documents in Chinese).
 
 ## How this was built
 
@@ -63,7 +63,7 @@ Widget ──▶ PaintContext ──▶ CommandBuffer ──▶ Renderer ──�
 - **Overlay & Popups**: window-level dual-tree topology with dedicated `m_overlayRoot` and three layered panels (Normal, Modal, Tooltip); escapes ancestor container clipping; Light Dismiss (outside-click auto-dismiss with pass-through / consume policies), ESC key handling, modal focus trap with previous-focus restoration, and Flip-then-Clamp anchor tracking with de-tree detection
 - **Window geometry & material**: runtime bounds (`SetBounds` / `GetBounds`, request semantics -- the read-back value is authoritative), minimum size, and a frosted backdrop (`SetWindowBackdrop`, Acrylic with a documented degraded fallback)
 - **Shell integration**: tray icon (application-level — lives on `PlatformApplication`, not on any `Window`, so closing/rebuilding every window leaves it intact) with a native popup menu, plus window-level file drop (`WM_DROPFILES` → UTF-8 path list; the `HDROP` is released before the event is emitted). Both stay behind platform seams — the public API exposes no Win32 types.
-- **Testing**: self-hosted test framework (670 cases as of 2026-12-04, zero dependencies) with a recording backend for paint assertions
+- **Testing**: self-hosted test framework (678 cases as of 2026-12-11, zero dependencies) with a recording backend for paint assertions
 
 ## Build
 
@@ -89,8 +89,8 @@ Targets:
 
 | Target | Type | Description |
 |---|---|---|
-| `ECDI` | static library | The framework (`include/ECDI/*.h` — 102 public headers; internal implementation lives in `src/`) |
-| `ecdi_tests` | executable | Self-hosted test suite — 670 cases (2026-12-04), zero dependencies |
+| `ECDI` | static library | The framework (`include/ECDI/*.h` — 104 public headers; internal implementation lives in `src/`) |
+| `ecdi_tests` | executable | Self-hosted test suite — 678 cases (2026-12-11), zero dependencies |
 | `modelprobe` | executable | ModelProbe — a real tool built on ECDI (see below) |
 | `visualtest` | executable | Side-by-side visual check for image decoding (Phase 11) |
 | `ecdi_public_header_test` | test | Self-containment check: every public header compiled as an independent TU (opt-in via `--target`) |
@@ -118,34 +118,16 @@ Visual Studio and CLion both open the CMake project directly — there is no han
 ## Minimal usage
 
 ```cpp
-#include <Windows.h>   // wWinMain entry (WINAPI / HINSTANCE / PWSTR)
+#include <ECDI/ECDI.h>
 
-// Windows.h macro guard — the DrawText macro would otherwise rewrite
-// PaintContext::DrawText out of the library's exported symbol (same three
-// lines as examples/MinimalApp/main.cpp; harmless when the macro is absent)
-#ifdef DrawText
-#undef DrawText
-#endif
-
-#include <ECDI/Application/Application.h>
-#include <ECDI/Window/Window.h>
-#include <ECDI/Widget/Panel.h>
-#include <ECDI/Layout/VerticalLayout.h>
-
-#include <memory>
-
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+int main()
 {
     ECDI::Application application;
-
     ECDI::Window& window = application.Create("Hello ECDI", 640, 480);
-    ECDI::Widget& root = window.GetRootWidget();
-    root.SetLayout(std::make_unique<ECDI::VerticalLayout>(0, true));
 
-    auto panel = std::make_unique<ECDI::Panel>();
-    panel->SetStretch(1);                       // fill the window
-    root.AddChild(std::move(panel));
-    root.Arrange();
+    auto& root = window.GetRootWidget();
+    root.SetLayout<ECDI::VerticalLayout>(0, true);
+    root.EmplaceChild<ECDI::Panel>().SetStretch(1);
 
     window.Show();
     return application.Run();
@@ -159,10 +141,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 ## Project layout
 
 ```
-ECDI/       framework sources (include/ = 102 public headers, src/ = implementation + tests)
+ECDI/       framework sources (include/ = 104 public headers, src/ = implementation + tests)
 examples/   consumers: ModelProbe (real tool), MinimalApp (library-ization smoke test), VisualTest; DesktopNest (desktop organizer -- app-side M1: requirements v1.1 review passed, preliminary design v1.3 (all five open questions settled) and detailed design v1.3 filed 2026-10-09 -- three documents in place, three review rounds absorbed, ready for implementation)
 probe-go/   Go backend embedded into ModelProbe as an RC resource
-docs/       usage.md (API / usage guide, how to use the framework) + dev/ (233 design documents: requirements → preliminary → detailed, per phase; 234 total incl. usage.md)
+docs/       usage.md (API / usage guide, how to use the framework) + dev/ (234 design documents: requirements → preliminary → detailed, per phase; 235 total incl. usage.md)
 ```
 
 📚 **Design documents** (Chinese): [docs/dev/README.md](docs/dev/README.md) — full index of phase-by-phase design docs, development progress, and technical-debt ledger.
@@ -217,8 +199,10 @@ Detailed design triads, verification logs, and decision histories live in [docs/
 | **45** | **Styled spans expressiveness**: `Font::italic`, `SpanStyle::italic` / `size`, `TextMeasurer::Ascent`, per-line max line box & shared baseline (#89, API +3 fields + 1 virtual) | ✅ Closed 2026-11-09 (608 tests) |
 | **46** | **GL/FreeType font parity**: synthetic bold (`w>=551`, `ydelta=0`, `ceil(65536/x_ppem)`, 0.0000 max ratio diff 12..32px) + synthetic oblique (`>=1.2px`, `B->O`) + `FontEngine` single-pass lazy `FT_Get_Sfnt_Name` Chinese family lookup (~96-103ms) (#94, folding #69 / L45-1 / C36-4) | ✅ Closed 2026-11-15 (622 tests, headers 102, Batch 0/1/2 implemented; MinGW & Clang verified) |
 | **47** | **GL rendering cache & automated verification**: `GLGlyphAtlas` paged expansion/LRU eviction, `DrawImage` 128-bit payload hash LRU texture cache, headless/offscreen WGL pixel verification (`#95`, closing `#75` ③) | ✅ Completed 2026-11-16 (`Batch 0–2` landed across 6 internal/test files; 631 cases, 102 public headers, verified on MinGW & Clang) |
-| **49** | **Overlay transition & focus-visual runtime consistency**: `DrawImage` straight-RGBA modulation across GDI/GL & overlay fade, visual-only slide / stable-hit contract, `Widget::SetShowFocusRect` Template Method + four-widget retargeting (`D49-5a`), cross-repo `PaintProbe` | ✅ Closed 2026-11-30 (664 tests, 102 public headers, verified on MinGW / Clang / MSVC) |
-| **50** | **`SpanStyle` decorations & inline span interaction**: `strikethrough` / `underline` / `cursor` on `SpanStyle`, `TextSpan::id` & `SpanHit`, coordinate-aware `Widget::GetCursorAt`, `HitTestCodepoint` / `HitTestSpan` / `SetOnSpanClick` preserving `TextBox` selection (REQ-25) | ✅ Closed 2026-12-04 (670 tests, 102 public headers, verified on MinGW / Clang) |
+| **48** | **`SpanStyle::background` & run-aligned selection**: inline code/highlight background fill and per-run selection alignment (#90 / REQ-21) | ✅ Closed 2026-11-19 (638 tests, 102 public headers, all 4 Debug toolchains verified) |
+| **49** | **Overlay transition & focus-visual runtime consistency**: `DrawImage` straight-RGBA modulation across GDI/GL & overlay fade, visual-only slide / stable-hit contract, `Widget::SetShowFocusRect` Template Method + four-widget retargeting (`D49-5a`), cross-repo `PaintProbe` | ✅ Closed 2026-11-30 (664 tests, 102 public headers, all 4 Debug toolchains verified) |
+| **50** | **`SpanStyle` decorations & inline span interaction**: `strikethrough` / `underline` / `cursor` on `SpanStyle`, `TextSpan::id` & `SpanHit`, coordinate-aware `Widget::GetCursorAt`, `HitTestCodepoint` / `HitTestSpan` / `SetOnSpanClick` preserving `TextBox` selection (REQ-25) | ✅ Closed 2026-12-04 (670 tests, 102 public headers, all 4 Debug toolchains verified) |
+| **51** | **API ergonomics & pre-porting debt reduction**: `EmplaceChild<T>` / `SetLayout<L>`, `Window::Show()` auto-settle, umbrella `<ECDI/ECDI.h>`, `ecdi_configure_gui_app` (`int main()`), `Application::RunState`, `TextInputTarget` IME decoupling | ✅ Closed 2026-12-11 (678 tests, 104 public headers) |
 
 ## License
 

@@ -20,9 +20,9 @@
 ---
 
 
-## 开发进度（2026-12-04 更新）
+## 开发进度（2026-12-11 更新）
 
-> **当前规模锚点**：测试 **670** 用例 · 公共头文件 **102** · `docs/` **234** 篇文档（分批里程碑与演进史见 [roadmap-deferred.md §8](roadmap-deferred.md)）。
+> **当前规模锚点**：测试 **678** 用例 · 公共头文件 **104** · `docs/` **235** 篇文档（分批里程碑与演进史见 [roadmap-deferred.md §8](roadmap-deferred.md)）。
 
 ### ✅ 已完成
 
@@ -82,14 +82,17 @@
 | 专项小修（#91–#93） | GDI 混合字体基线对齐（`GetTextMetricsW` 基线偏移）与斜体/下伸部溢出防护（`clip` 兜底扩展） | ✅ 完成 2026-11-15（[专项设计稿](gdi-mixed-font-baseline-and-overhang-design.md)） |
 | Phase 46 | GL/FreeType 字体能力对齐（合成粗体 `w>=551` / `B->O` 合成斜体 / 惰性 `FT_Get_Sfnt_Name` 中文族名解析 + `GLGlyphAtlas` 饱和观测，#94，收编 `#69` / `L45-1` / `C36-4`） | ✅ 收口 2026-11-15（Batch 0–2 落地；622 用例，头 102，MinGW/Clang 验证） |
 | Phase 47 | GL 后端渲染缓存与自动化像素验证（`GLGlyphAtlas` 扩容淘汰 + `DrawImage` 128-bit 哈希纹理缓存 + WGL 离屏像素夹具，#95，关闭 `#75` ③） | ✅ 收口 2026-11-16（Batch 0–2 落地 6 文件；631 用例，头 102，MinGW/Clang 验证） |
+| Phase 48 | `SpanStyle::background` 与混排选区按 run 对齐（行内底色块 + 按 run 选区推进，#90 / `REQ-21`） | ✅ 收口 2026-11-19（Batch 1–2 落地；638 用例，头 102，四构建链 Debug 全绿） |
+| 交互动效与平滑滚动 | 控件交互态过渡动画（Button/CheckBox/Radio/TextBox/ScrollBar/CaptionButton）、`ScrollView` 平滑滚动与浮层过渡（`24fb1ff`，收口 `#32` 平滑滚动） | ✅ 收口 2026-11-26（646 用例，头 102，四构建链 Debug 全绿） |
 | 专项对齐（#96） | GL 后端全量对齐收尾（跨屏 DPI/`Descent` · HKCU 字体与多字体回退 · `SetBackdropSurface` 雾面 · 超大线/弧直传 · `floor` 量化统一 · `FT_PIXEL_MODE_MONO` 内嵌点阵，关闭 `#75` ①） | ✅ 收口 2026-11-26（四构建链 651/651 通过 + `ModelProbe --gl` 实机目视对照） |
 | 专项收口（#80） | 动画驱动连续几何变化与布局管线无接缝（`CollapsiblePanel` 基准抹零防护 + 父布局 0 帧滞后重排 + 中途 Toggle 基准保护） | ✅ 收口 2026-11-26（653 用例，头 102） |
-| Phase 49 | 浮层过渡与焦点视觉运行时一致性（`DrawImage` 调制全链 · 稳定命中 · 四控件 `ShowFocusRect` 重定目标 · 跨仓 `PaintProbe`） | ✅ 收口 2026-11-30（664 用例，头 102，MinGW/Clang/MSVC 验证） |
-| Phase 50 | `SpanStyle` 文本装饰与行内 span 交互命中（`strikethrough`/`underline`/`cursor` · `TextSpan::id`/`SpanHit` · `GetCursorAt`/`HitTestCodepoint`/`SetOnSpanClick`，`REQ-25`） | ✅ 收口 2026-12-04（670 用例，头 102，MinGW/Clang 验证） |
+| Phase 49 | 浮层过渡与焦点视觉运行时一致性（`DrawImage` 调制全链 · 稳定命中 · 四控件 `ShowFocusRect` 重定目标 · 跨仓 `PaintProbe`） | ✅ 收口 2026-11-30（664 用例，头 102，四构建链 Debug 全绿） |
+| Phase 50 | `SpanStyle` 文本装饰与行内 span 交互命中（`strikethrough`/`underline`/`cursor` · `TextSpan::id`/`SpanHit` · `GetCursorAt`/`HitTestCodepoint`/`SetOnSpanClick`，`REQ-25`） | ✅ 收口 2026-12-04（670 用例，头 102，四构建链 Debug 全绿） |
+| Phase 51 | API 易用性与移植前减债（`EmplaceChild`/`SetLayout`、`Show` 自动结算布局、`ECDI.h`、`ecdi_configure_gui_app`、`Application` 状态机、`TextInputTarget` 解耦） | ✅ 收口 2026-12-11（678 用例，头 104） |
 
 ### 🔄 当前
 
-- **Phase 48**（`SpanStyle::background` 与混排选区按 run 对齐，#90）：Batch 1–2 已实施，AI 侧自检通过，待用户侧四链 Debug 终验与跨仓 `--md-probe` 回归（详见 [phase48-span-background-requirements.md](phase48-span-background-requirements.md) / [phase48-span-background-preliminary-design.md](phase48-span-background-preliminary-design.md) / [phase48-span-background-detailed-design.md](phase48-span-background-detailed-design.md)）。
+- 暂无进行中阶段（Phase 48–50 四构建链 Debug 测试已全部通过，等待下一阶段立项）。
 
 ### 🔲 未来
 
@@ -103,14 +106,13 @@
 | 债务 | 位置 | 解决时机 |
 |---|---|---|
 | Invalidate 解耦（两层结构 Internal+API） | `TextBox` 编辑操作 | 待重审（是否仍需解耦） |
-| **输入层抽象（TextInputInterface/TextInputContext）**——半抽象（`Window` 中介） | `Window::UpdateTextInputCaret` | **v1.0 API 审查** |
+| **输入层抽象（TextInputTarget / TextInputContext）**——`Window` 已通过 `TextInputTarget` 去 `dynamic_cast<TextBox*>`；仅余半抽象中介 | `Window::UpdateTextInputCaret` | **v1.0 API 审查** |
 | 键盘入口不对称（`OnKeyDown` 走 `Window` / `OnKeyUp+CharInput` 直派，3 入口） | `Application` | 未来全局快捷键需求时统一（见 `phase5-architecture-review.md`） |
 | 多窗口焦点语义（应用级 vs 窗口级焦点） | `Window` / `Application` | **v1.0 平台抽象审查**（见 `phase5-architecture-review.md`） |
 | 编辑操作可见性（临时 public） | `TextBox` | **v1.0 API 审查** |
 | **`RenderingBackend::DrawText` 命名与 Win32 宏冲突**（现以防御性 `#undef` 兜底） | `RenderingBackend` / GDI / Recording | **v1.0 API 审查改名** |
 | **IME 结果吞字符 pending 计数超时兜底**（#86 已打通 `WM_IME_CHAR` 与无组合直插并绑定消费后武装；仅剩超时/异常序列边界未设限） | `Win32PlatformWindow` | 真实输入法异常兼容性需求出现时 |
 | **Phase 8.6 抗锯齿遗留人工验收**——A7 性能基线 / A8 三链对比 / A9 `S=8` vs `S=16` / A4 关闭目视 | `GDIBackend` AA 路径 | 用户侧人工抽检（功能不阻塞） |
-| **`m_running` / `Run`-`Exit` 语义未定义**——初值 `true` 使 `Exit()` 在 `Run()` 前调用也生效 | `Application.h:122` | 独立记账（见 `window-ownership.md` §7） |
 
 ## Phase3 Widget System
 
@@ -635,6 +637,14 @@
 | [phase47-gl-cache-and-verification-preliminary-design.md](phase47-gl-cache-and-verification-preliminary-design.md) | 初步设计（`O47-1~3` 实机定标、多页图集双路径淘汰、`DrawImage` LRU、+9 用例） | ✅ v1.3 通过放行 |
 | [phase47-gl-cache-and-verification-detailed-design.md](phase47-gl-cache-and-verification-detailed-design.md) | 详细设计（6 文件逐接口规约、`BindTexture` 唯一入口、`IsSlotAlive` 重建与 Batch 0→1→2） | ✅ v1.1 已实施验证（MinGW/Clang，631 用例） |
 
+## Phase 48 `SpanStyle::background` 与混排选区按 run 对齐（✅ 已收口，2026-11-19 · 638 用例）
+
+| 文档 | 内容 | 状态 |
+|---|---|---|
+| [phase48-span-background-requirements.md](phase48-span-background-requirements.md) | 需求确认（`SpanStyle::background` 与混排选区按 run 对齐，#90 / `REQ-21`） | ✅ 已确认 |
+| [phase48-span-background-preliminary-design.md](phase48-span-background-preliminary-design.md) | 初步设计（底色块与选区高亮叠加顺序及按 run 推进设计） | ✅ 已通过 |
+| [phase48-span-background-detailed-design.md](phase48-span-background-detailed-design.md) | 详细设计（逐文件规格与验收用例，631→638） | ✅ 已收口 |
+
 ## Phase 49 浮层过渡与焦点视觉运行时一致性（2026-11-30）
 
 | 文档 | 内容 | 状态 |
@@ -649,6 +659,12 @@
 | 文档 | 内容 | 状态 |
 |---|---|---|
 | [phase50-span-decorations-and-interaction.md](phase50-span-decorations-and-interaction.md) | 需求/设计与验收记录（`strikethrough`/`underline`/`cursor` · `TextSpan::id`/`SpanHit` · `Widget::GetCursorAt` · `HitTestCodepoint`/`SetOnSpanClick` · `T50-1..6`，`REQ-25`） | ✅ v1.0 已收口（670 用例） |
+
+## Phase 51 API 易用性与移植前减债（2026-12-11）
+
+| 文档 | 内容 | 状态 |
+|---|---|---|
+| [phase51-api-ergonomics-and-preport-debt.md](phase51-api-ergonomics-and-preport-debt.md) | 需求/设计与验收记录（`EmplaceChild`/`SetLayout`、`Show` 自动结算、`ECDI.h`、`ecdi_configure_gui_app`、`Application::RunState`、`TextInputTarget` 解耦、`T51-1..8`） | ✅ v1.0 已收口（678 用例） |
 
 ## 专项设计（GDI 混合字体基线与下伸部防护，✅ 2026-11-15）
 

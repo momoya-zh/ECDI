@@ -1,4 +1,4 @@
-#include "ECDI/EventSystem/EventRouter.h"
+﻿#include "ECDI/EventSystem/EventRouter.h"
 
 #include "ECDI/EventSystem/EventDispatcher.h"
 #include "ECDI/Core/ECDIAssert.h"   // ★ 审计 M21：FRAMEWORK_ASSERT（穷尽性收口）

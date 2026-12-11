@@ -1,4 +1,4 @@
-#include "RunAllTests.h"
+﻿#include "RunAllTests.h"
 #include "TestFramework.h"
 #include "ECDI/Theme/StyleField.h"
 #include "ECDI/Theme/DefaultTheme.h"

@@ -1,7 +1,7 @@
 #include "ECDI/Window/Window.h"
 
 #include "Platform/Win32/Win32PlatformWindow.h"
-#include "ECDI/Widget/TextBox.h"
+#include "ECDI/Widget/TextInputTarget.h"
 #include "ECDI/Widget/Panel.h"
 #include "ECDI/Application/Application.h"
 #include "ECDI/Widget/Widget.h"
@@ -195,6 +195,13 @@ Window::Window(Application& app,const std::string& title, int width, int height,
 }
 
 void Window::Show() {
+
+	if (m_rootWidget != nullptr) {
+		m_rootWidget->SettleLayoutIfDirty();
+	}
+	if (m_overlayRoot != nullptr) {
+		m_overlayRoot->SettleLayoutIfDirty();
+	}
 
 	if (m_platformWindow != nullptr) {
 
@@ -977,40 +984,32 @@ void Window::HandleKeyDown(const KeyDownEvent& event){
 
 void Window::NotifyIMEComposition(){
 
-	// MVP 技术债（显式记录）：Window 临时识别具体控件 TextBox（框架内首例"Window 认识具体控件"）。
-	// 可接受理由：fail-safe——非 TextBox 焦点时跳过更新，IME 交系统默认行为；
-	// 而 Widget 基类虚函数方案会把候选窗钉死在 (0,0)（fail-wrong）。
-	// 演进路径：第二个可编辑控件出现时 → 抽象 EditableTextWidget，
-	// dynamic_cast<TextBox*> 升级为 dynamic_cast<EditableTextWidget*>。
-	// （7.1.1：平台调用已下沉 Win32PlatformWindow——本方法只剩框架逻辑，无 Win32 类型）
-	if (auto* textBox = dynamic_cast<TextBox*>(m_focusedWidget)){
-
-		// v1.0.3：IME 组合时同步插入点（双通道——系统 caret + ImmSetCompositionWindow 都在平台层）
-		// 7.1.3：GetCaretClientGeometry（CaretGeometry——改名 + 参数升级）
-		UpdateTextInputCaret(textBox->GetCaretClientGeometry());
-
+	// Phase 51：经由 TextInputTarget 接口查询焦点控件（不再 dynamic_cast<TextBox*>）。
+	// fail-safe：非文本输入目标返回 nullptr 时跳过更新，IME 交系统默认行为。
+	if (m_focusedWidget != nullptr){
+		if (TextInputTarget* target = m_focusedWidget->AsTextInputTarget()){
+			UpdateTextInputCaret(target->GetCaretClientGeometry());
+		}
 	}
 
 }
 
 void Window::NotifyIMECompositionUpdate(const std::string& compositionText){
 
-	// 8.5.1：转发焦点 TextBox——更新组合状态（模型 B：覆盖 m_text 临时区间）
-	if (auto* textBox = dynamic_cast<TextBox*>(m_focusedWidget)){
-
-		textBox->UpdateComposition(compositionText);
-
+	if (m_focusedWidget != nullptr){
+		if (TextInputTarget* target = m_focusedWidget->AsTextInputTarget()){
+			target->OnIMECompositionUpdate(compositionText);
+		}
 	}
 
 }
 
 void Window::NotifyIMECompositionCommit(const std::string& resultText){
 
-	// 8.5.1：转发焦点 TextBox——组合区间转正式文本（C7：GCS_RESULTSTR 唯一来源）
-	if (auto* textBox = dynamic_cast<TextBox*>(m_focusedWidget)){
-
-		textBox->CommitComposition(resultText);
-
+	if (m_focusedWidget != nullptr){
+		if (TextInputTarget* target = m_focusedWidget->AsTextInputTarget()){
+			target->OnIMECompositionCommit(resultText);
+		}
 	}
 
 }

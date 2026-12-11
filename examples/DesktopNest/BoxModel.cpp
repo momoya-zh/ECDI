@@ -1,4 +1,4 @@
-#include "BoxModel.h"   // .cpp 对应头（第一）
+﻿#include "BoxModel.h"   // .cpp 对应头（第一）
 
 #include "ECDI/Core/ECDIAssert.h"   // FRAMEWORK_ASSERT（前置条件口径——C-M1-24）
 

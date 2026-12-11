@@ -1,4 +1,4 @@
-#include "ECDI/Widget/CollapsiblePanel.h"
+﻿#include "ECDI/Widget/CollapsiblePanel.h"
 
 #include "ECDI/Animation/AnimationManager.h"
 #include "ECDI/Window/Window.h"

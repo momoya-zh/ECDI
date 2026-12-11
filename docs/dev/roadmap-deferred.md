@@ -1,6 +1,6 @@
-# ECDI 延期事项排期总表（roadmap-deferred）
+﻿# ECDI 延期事项排期总表（roadmap-deferred）
 
-> 状态：v2.123（2026-11-26）｜#80 动画与布局管线衔接已收口 · 排期总表
+> 状态：v2.125（2026-12-11）｜Phase 51 API 易用性与移植前减债已收口 · 排期总表
 > 作用：汇总全项目延期 / 记账 / 待做 / 已收口决策及重启条件；详细三件套与验收读数见各 Phase 文档与 [docs/dev/README.md](README.md)。
 
 ## 1. Phase 7 平台抽象 + 测试体系（v1.0 转库前硬性前置；2026-08-15 裁决拆 7.1/7.2）
@@ -80,7 +80,7 @@
 |---|---|---|---|
 | 30 | **`HitTest` 父边界约束的通用化**（K4：子节点越界仍可命中，波及 hover/按下/移动/滚轮/拖入 5 条路径） | Phase 15 需求稿 §1.2 K4/K5 | Phase 15 以 **`ClipsChildren()` 门控**（需裁剪的容器声明式开启）局部收口，**不**通改全部容器命中语义（零回归风险无法在无消费者场景验证）。**已发现的真实实例（2026-09-18）**：`CaptionBar` 窗口宽 < 138px 时 `minButton.x < 0` 越界仍可命中（`CaptionBar.cpp:97`，全库无 `WM_GETMINMAXINFO`）——该缺陷**已经存在**，Phase 15 不处理。重启：第二个非滚动消费者（ListBox / 裁剪面板）出现时，把默认值从 false 翻成 true |
 | 31 | **焦点滚入视口**（`PageUp/PageDown/Home/End` + Tab 聚焦时自动滚动） | Phase 15 需求稿 §4 | 与滚轮**驱动源不同**（焦点驱动 vs extent 驱动），未纳入 R1–R5。重启：ScrollView 内出现可聚焦控件集合时 |
-| 32 | **平滑 / 惯性 / 弹性滚动** | Phase 15 需求稿 §4 | Phase 9.6 动画系统可支撑（`AnimationManager` per-Window tick），属体验增强 |
+| 32 | **平滑 / 惯性 / 弹性滚动** | Phase 15 需求稿 §4 | `平滑滚动` ✅ **已实现**（`24fb1ff`，2026-11-26：`ScrollView` 平滑滚动与控件交互态动画已落地）；惯性/弹性滚动暂保留记账 |
 | 33 | **虚拟化（按需生成子控件）** | Phase 15 需求稿 §4 | 需内容模型抽象（数据源 → 可视行），YAGNI；大列表性能真实成为瓶颈时再评 |
 | 34 | **TextBox 横向滚动条** | Phase 9.5 R1 详设 L102（v1.0 记账） | Phase 15 的 R2 只做**容器级**滚动条；TextBox 滚动是 **caret 驱动**（与 extent 驱动不同源）——若要给 TextBox 加条，须让 TextBox 内部视图接入 `ScrollBar`，是独立议题（Phase 15 §4 已显式划出） |
 | 35 | **嵌套滚动停递**（内层滚到边界才向父级冒泡） | Phase 15 需求稿 D7（v1.1 降级） | 嵌套消费者**实测 = 0**（全库 `ScrollView` / `ScrollBar` 零实现）⇒ YAGNI。三种机制各有代价——① 改虚函数签名触及 5 个实现者（`Widget` / `TextBox` / `ModelListPanel` / `EventRouter` / `Application`）② Event 带 consumed **污染 Event 原则** ③ Application 认识容器（耦合）；代价表见 Phase 15 需求稿 D7。重启：出现第二个真实嵌套消费者 |
@@ -161,13 +161,13 @@
 | **95** | **GL 后端渲染缓存与自动化渲染验证（`GLGlyphAtlas` 扩容淘汰 + `DrawImage` 纹理缓存 + WGL 离屏像素夹具）** | 渲染基础设施（关闭 `#75` ③，关联 `#68` / `#62`） | **Phase 47**（2026-11-16） | `GLGlyphAtlas` 多页（`kDefaultMaxPages=8`）与双路径淘汰 + `GLRenderer` `BindTexture` 脱耦防错与 `DrawImage` 128-bit LRU（`128` 项 / `32 MiB`，单图 `> 2 MiB` 旁路）+ `CaptureBackbufferRGBA` / `HiddenGLWindow`；6 文件 Batch 0→1→2，`622→631`，MinGW/Clang 验证。 |
 | **96** | **GL 后端能力与观感对齐收尾（跨屏 DPI / `Descent` · HKCU 字体与多字体回退 · 雾面衬底 · 超大线/弧直传 · `floor` 量化统一 · 内嵌点阵解码）** | 跨后端对齐（关闭 `#75` ①） | **2026-11-26** | `FontEngine` 补 `Dpi()`/`Descent()`/`ResolveGlyph()` 回退链与 `FT_PIXEL_MODE_MONO` 1bpp 点阵解码；`FreeTypeTextMeasurer` 实时同步窗口 DPI 并覆写 `Descent()`；`Win32FontSource` 支持 `HKCU` 用户字体与系统回退表；`GLRenderer` 接入 `SetBackdropSurface`（含 `PFD_SUPPORT_COMPOSITION` / `glBlendFuncSeparate`）、`DrawCoverageGridDirect`（突破 1024 图集上限）、`PushClip`/`DrawFocusRect`/`DrawRoundedRect` 统一 `QuantizeEdge`、`LineSlot` 补原点键与长文本裁剪剔除；四构建链 `651/651` 全绿并通过 `ModelProbe --gl` 实机目视对照。 |
 | **80** | **动画驱动连续几何变化与布局管线无接缝**（`CollapsiblePanel` 基准抹零防护 + 父布局 0 帧滞后重排 + 中途 Toggle 基准保护） | 体验缺陷（依赖 #79） | **2026-11-26** | `Widget` 增受保护只读查询 `IsInLayoutArrange()` / `HasParentLayout()`；`CollapsiblePanel` 区分布局期跨轴 `SetSize` 与外部基准定义、防 `fillCrossAxis` 抹零 `m_expandedRect`、父挂 Layout 时交由父布局定位于帧首 `SettleLayoutIfDirty` 0 帧滞后重排，并加 `m_animating` 防中途 Toggle 污染展开基准（651→653）。 |
+| **90** | **`SpanStyle::background` 与混排选区按 run 对齐**（`REQ-21`） | 能力缺口 | **Phase 48**（2026-11-19） | `SpanStyle::background` 行内底色块 + 按 run 推进选区高亮（`7f1f49a`，631→638，四构建链 Debug 全绿）。 |
 
 ### 🔲 待做（未闭环 / 已立项排期 —— 按顺位）
 
 | # | 项 | 类型 | 顺位 / 状态 | 备注 |
 |---|---|---|---|---|
 | **82** | **`Home`/`End` 改「视觉行首 / 行尾」+ `Ctrl+Home`/`Ctrl+End` 承担全文首尾** | 缺失能力（Phase 38 `D38-H ⓐ` 挂账） | **④**（低顺位） | `KeyDownEvent::IsCtrlDown()` 与 `OnKeyDown` Ctrl 分支已就绪；`Shift+Home/End` 需同步重定义。**重启条件** = 首个需要行级键盘导航的真实消费者出现。 |
-| **90** | **`SpanStyle::background`（行内 code 底色块）** | 能力缺口（`REQ-21`） | **登记待拍板** | `SpanStyle` 缺背景色字段；复用现有 `DrawRect` 即可。立项前置须拍板：**底色与选区高亮叠加顺序**（`TextBox.cpp:1533`）及是否并入「选区高亮按 run 推进」伴生缺口。 |
 
 ### ⬜ 记账（形态 / 架构边界 —— **不在待做队列**）
 
@@ -189,6 +189,8 @@
 
 ## 8. 修订记录
 
+- v2.125（2026-12-11）**Phase 51（API 易用性与移植前减债）实施并收口（用例 `670 → 678`，公共头 `102 → 104`，文档 `234 → 235`）**：① `Widget::EmplaceChild<T>` / `Widget::SetLayout<L>`、`Window::Show()` 自动结算脏布局与聚合公共头 `ECDI/ECDI.h`；② `cmake/ECDIGuiApp.cmake`（`ecdi_configure_gui_app`）支持用户侧直接以标准 `int main()` 启动 GUI 应用（`MinimalApp` 已迁移，零 `<Windows.h>` / `wWinMain`）；③ `Application` 引入原子 `RunState` 状态机与 `IsRunning()` 修复 `Run()` 前 `Exit()` 语义；④ 引入 `TextInputTarget` 与 `Widget::AsTextInputTarget()`，移除 `Window.cpp` 对 `TextBox.h` 与 `dynamic_cast<TextBox*>` 的耦合；⑤ 将 `audit/` 纳入 `.gitignore`。
+- v2.124（2026-12-11）**Phase 48（#90）、平滑滚动（#32 部分）、Phase 49 与 Phase 50（REQ-25）台账收口与四链终验确认（用例 670，公共头 102，文档 234）**：① 将 `#90`（Phase 48，`7f1f49a`，631→638）由「🔲 待做」迁入「✅ 已完成」；② 更新 `#32` 记账为平滑滚动已实现（`24fb1ff`，638→646），保留惯性/弹性滚动；③ 同步 Phase 49（`df92202`，653→664）与 Phase 50（`b526b61`，664→670，`REQ-25`）四构建链 Debug 全绿状态；④ 完成 `doc_lint` L01/L02 卫生修复与根目录临时产物清理。
 - v2.123（2026-11-26）**#80（动画驱动连续几何变化与布局管线无接缝）实施并由「🔲 待做」迁入「✅ 已完成」（用例 `651 → 653`，公共头 `102` 不变）**：`Widget` 增 `protected` 只读查询 `IsInLayoutArrange()` / `HasParentLayout()`；`CollapsiblePanel` 修复 `VerticalLayout`/`HorizontalLayout` `fillCrossAxis` 抹零展开基准与中途 Toggle 污染基准缺陷，父挂 Layout 时由 `Widget::SetSize` 置脏根布局并在帧首 `SettleLayoutIfDirty` 实现 0 帧滞后同步重排（新增 `FillCrossAxisDoesNotWipeBasis` 与 `AnimationDrivesParentLayoutZeroLag` 2 条测试）。
 - v2.122（2026-11-26）**#96（GL 后端与 GDI 后端对齐收尾）实施并收口（用例 `646 → 651`，公共头 `102` 不变，关闭 `#75` ①）**：① `FontEngine` + `FreeTypeTextMeasurer` 补 `Dpi()`/`Descent()` 与跨屏实时 DPI 同步；② `Win32FontSource` 支持 `HKCU` 用户级字体与绝对路径解析，并经 `FontSource::FallbackFontFiles` + `FontEngine::ResolveGlyph` 落地 CJK/符号多字体回退链；③ `GLRenderer` 接入 `SetBackdropSurface`（`PFD_SUPPORT_COMPOSITION` + `glBlendFuncSeparate`）、`DrawCoverageGridDirect`（超大线/弧突破 1024 上限）、`PushClip`/`DrawFocusRect`/`DrawRoundedRect` 统一 `QuantizeEdge`（`floor`）、`LineSlot` 补 `originX/originY` 与 `DrawText` 裁剪剔除；④ `FontEngine` 补齐 `FT_PIXEL_MODE_MONO` 1bpp 内嵌点阵解码对齐 GDI 小字号宋体清晰度；⑤ `ModelProbe` 增 `--acrylic` 目视开关，四构建链 `651/651` 通过且实机对照确认。
 - v2.121（2026-11-16）**Phase 47（#95 GL 后端渲染缓存与自动化渲染验证）Batch 0/1/2 全部实施并由「🔄 待做」迁入「✅ 已完成」（用例 `622 → 631`，公共头 `102` 不变，关闭 `#75` ③）**：6 文件落地（`GLGlyphAtlas` 多页与双路径淘汰、`GLRenderer` `BindTexture` 脱耦防错与 `DrawImage` 128-bit LRU/`2 MiB` 旁路、`CaptureBackbufferRGBA`、`HiddenGLWindow`），MinGW 与 Clang 零警告构建且 631 用例实测验证（0 WGL 守卫触发，除 4 项沙盒隔离 `ChildProcess`/`DesktopLayer` 外全数通过）。

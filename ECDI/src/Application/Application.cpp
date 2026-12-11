@@ -1,4 +1,4 @@
-#include "ECDI/Application/Application.h"
+﻿#include "ECDI/Application/Application.h"
 
 #include "Platform/Win32/Win32PlatformApplication.h"
 #include "ECDI/Window/Window.h"
@@ -99,11 +99,40 @@ Application::~Application(){
 
 }
 
+bool Application::IsRunning() const noexcept {
+	return m_runState.load(std::memory_order_acquire) == RunState::Running;
+}
+
 int Application::Run() {
+
+	// 1. owner-thread 守卫必须先于状态机切换（保住 T23-11：非 owner 线程误调不污染状态）
+	if (std::this_thread::get_id() != m_ownerThreadId) {
+		return m_platformApplication->Run();
+	}
+
+	// 2. 若在 Run() 之前已调用 Exit()，直接结算为 Exited 并返回 0（不进消息泵、不阻塞、不留残留 WM_QUIT）
+	if (m_exitRequested.load(std::memory_order_acquire)) {
+		m_runState.store(RunState::Exited, std::memory_order_release);
+		ProcessDeferredDestroy();
+		return 0;
+	}
+
+	// 3. 禁止重入或二次 Run()
+	RunState expected = RunState::Idle;
+	if (!m_runState.compare_exchange_strong(expected, RunState::Running,
+	                                        std::memory_order_acq_rel,
+	                                        std::memory_order_acquire)) {
+		Logger::Log(LogLevel::Warning,
+			L"Application::Run() ignored: message loop is already running or has exited");
+		return 0;
+	}
 
 	// 7.1.5：消息循环下沉平台层（GetMessageW/TranslateMessage/DispatchMessageW 唯一归属
 	// Win32PlatformApplication——Application 零 Win32）
-	return m_platformApplication->Run();
+	const int exitCode = m_platformApplication->Run();
+	m_runState.store(RunState::Exited, std::memory_order_release);
+	ProcessDeferredDestroy();
+	return exitCode;
 
 }
 
@@ -135,6 +164,11 @@ Window& Application::Create(const std::string& title, int width, int height,
 
 bool Application::PostToUi(std::function<void()> work){
 
+	if (m_exitRequested.load(std::memory_order_acquire)
+		|| m_runState.load(std::memory_order_acquire) >= RunState::Exiting) {
+		return false;
+	}
+
 	// 7.1.5 / Phase 23：本函数**只做转发**——队列、唤醒、关闭态全部在平台实现内部。
 	//   ★ std::move：形参已是按值副本，若此处传左值会**二次拷贝** std::function（可能再分配）。
 	//   ★ 不 catch：std::bad_alloc 属资源耗尽，不属于"提交被拒绝"（V6 定案）。
@@ -143,10 +177,19 @@ bool Application::PostToUi(std::function<void()> work){
 }
 
 void Application::Exit(){
-	if (!m_running)
+	// 幂等置位退出意图
+	const bool alreadyRequested = m_exitRequested.exchange(true, std::memory_order_acq_rel);
+	if (alreadyRequested) {
 		return;
-	m_running = false;
-	m_platformApplication->RequestExit();   // 7.1.5：退出请求下沉（PostQuitMessage 唯一归属平台层）
+	}
+
+	// 仅当确实处于 Running 时才向平台消息循环投递退出请求（避免 Run() 前调用在线程队列留下游离 WM_QUIT）
+	RunState expected = RunState::Running;
+	if (m_runState.compare_exchange_strong(expected, RunState::Exiting,
+	                                       std::memory_order_acq_rel,
+	                                       std::memory_order_acquire)) {
+		m_platformApplication->RequestExit();   // 7.1.5：退出请求下沉（PostQuitMessage 唯一归属平台层）
+	}
 }
 
 void Application::ProcessDeferredDestroy() {

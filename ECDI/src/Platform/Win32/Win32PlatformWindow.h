@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "ECDI/Platform/PlatformWindow.h"
 #include "ECDI/Platform/PlatformWindowHost.h"

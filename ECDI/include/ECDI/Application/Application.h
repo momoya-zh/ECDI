@@ -3,9 +3,11 @@
 #include "ECDI/Window/Window.h"
 #include "ECDI/EventSystem/EventRouter.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ECDI/Application/TrayIcon.h"
@@ -87,6 +89,9 @@ public :
 
 	/// @brief 退出消息循环
 	void Exit();
+
+	/// @brief 当前是否正处于 Run() 消息循环中（Phase 51）
+	[[nodiscard]] bool IsRunning() const noexcept;
 
 	// ── Phase 14：应用级托盘（D1——应用层唯一入口，转发平台应用）────
 
@@ -279,7 +284,16 @@ private:
 
 	std::vector<std::unique_ptr<Window>> m_deferredDestroy;	///< 延迟销毁的窗口（本帧结束时释放）
 
-	bool m_running=true;	///< 消息循环是否继续运行
+	enum class RunState : int {
+		Idle = 0,       ///< 尚未进入 Run()
+		Running = 1,    ///< 正在 Run() 消息循环中
+		Exiting = 2,    ///< 运行期已请求退出，等待消息循环返回
+		Exited = 3      ///< Run() 已结束（或 Run() 前已 Exit() 并在 Run() 入口直接结算）
+	};
+
+	std::thread::id m_ownerThreadId = std::this_thread::get_id();
+	std::atomic<RunState> m_runState{RunState::Idle};
+	std::atomic<bool> m_exitRequested{false};
 
 	bool m_quitOnLastWindowClosed = true;	///< Phase 14 R13：最后窗口关闭是否隐式退出（默认 true = 既有行为）
 

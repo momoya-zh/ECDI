@@ -1,4 +1,4 @@
-# Phase 48 · SpanStyle::background 与混排选区按 run 对齐（#90）· 需求稿
+﻿# Phase 48 · SpanStyle::background 与混排选区按 run 对齐（#90）· 需求稿
 
 > 状态：**v1.1（2026-11-18）：吸收评审 P1-1..4 与 P2-1..5，并落地用户对 P1-2（方向 A：不加只读门控）的拍板；待清零计费锚点后直接进初步设计**。
 > 上游 = `roadmap-deferred.md` **#90 行**（v2.100 登记）＝ 消费工程 `ECDI_fake_harness` 能力需求账本 **REQ-21**。

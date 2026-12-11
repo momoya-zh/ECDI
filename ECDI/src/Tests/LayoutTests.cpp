@@ -1,4 +1,4 @@
-#include "RunAllTests.h"
+﻿#include "RunAllTests.h"
 #include "TestFramework.h"
 #include "ECDI/Widget/Panel.h"
 #include "ECDI/Widget/Widget.h"

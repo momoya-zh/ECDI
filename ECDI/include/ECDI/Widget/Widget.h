@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "ECDI/Core/Point.h"
 #include "ECDI/Core/Rect.h"
@@ -10,6 +10,8 @@
 #include <vector>
 #include <memory>
 #include <algorithm>
+#include <type_traits>
+#include <utility>
 
 namespace ECDI{
 
@@ -26,6 +28,7 @@ class KeyUpEvent;
 class CharInputEvent;
 class DropFilesEvent;
 class Layout;
+class TextInputTarget;
 
 /// @brief ECDI Framework 的 Widget 基类
 /// @details
@@ -100,6 +103,17 @@ public:
 	///          ⚠️ 签名保持 void（**不改签名** ⇒ 既有调用点零改动）；「静默丢弃」是
 	///          有意的两难取舍，详见 `Widget.cpp` 内注释的「返回值语义」段。
 	void AddChild(std::unique_ptr<Widget> child);
+
+	/// @brief 原地构造子 Widget、移交所有权并返回活引用（Phase 51 易用性入口）
+	/// @details 新构造对象天然满足 AddChild 全部前置条件（非空/无父/无环），返回的引用在子节点被移除前恒有效。
+	template <typename T, typename... Args>
+	std::enable_if_t<std::is_base_of_v<Widget, T>, T&>
+	EmplaceChild(Args&&... args) {
+		auto child = std::make_unique<T>(std::forward<Args>(args)...);
+		T& ref = *child;
+		AddChild(std::move(child));
+		return ref;
+	}
 
 	/// @brief 移除指定子 Widget，返回其所有权
 	/// @param child 要移除的子 Widget 指针
@@ -351,6 +365,10 @@ public:
 	/// @details 子类 override 响应——TextBox 清 Selection 等；默认空实现
 	virtual void OnFocusLost() {}
 
+	/// @brief 查询本控件的文本输入 / IME 能力接口（Phase 51；默认 nullptr = 非文本输入目标）
+	/// @details Window 用本接缝替代 dynamic_cast<TextBox*>；非文本控件返回 nullptr 时 IME 退回系统默认行为（fail-safe）。
+	[[nodiscard]] virtual TextInputTarget* AsTextInputTarget() noexcept { return nullptr; }
+
 	// ── 交互/重绘（5.4.1）────────────────────────────
 
 	/// @brief 请求重绘（上溯到根 → Window::Invalidate → WM_PAINT → PaintFrame）
@@ -403,6 +421,16 @@ public:
 	Widget* HitTest(int x, int y)noexcept;
 
 	void SetLayout(std::unique_ptr<Layout> layout);
+
+	/// @brief 原地构造并设置布局器，返回布局器引用（Phase 51 易用性入口）
+	template <typename L, typename... Args>
+	std::enable_if_t<std::is_base_of_v<Layout, L>, L&>
+	SetLayout(Args&&... args) {
+		auto layout = std::make_unique<L>(std::forward<Args>(args)...);
+		L& ref = *layout;
+		SetLayout(std::move(layout));
+		return ref;
+	}
 
 	/// @brief 立即重排本子树（`m_layout->Arrange` 自上而下 + 递归子节点）
 	/// @details ★ Phase 41：**帧首结算**（`Window::PaintFrame` → `SettleLayoutIfDirty`）已接管

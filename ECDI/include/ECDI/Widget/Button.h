@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "ECDI/Core/Point.h"
 #include "ECDI/Animation/AnimationToken.h"

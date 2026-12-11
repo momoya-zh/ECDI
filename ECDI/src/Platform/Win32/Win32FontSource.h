@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "Render/FontSource.h"   // ★ Platform → Render 单向依赖（Render 不得反向依赖 Platform）
 

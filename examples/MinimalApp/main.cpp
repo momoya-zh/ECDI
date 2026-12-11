@@ -1,24 +1,14 @@
-﻿#include <Windows.h>   // wWinMain 入口（WINAPI / HINSTANCE / PWSTR）
+﻿#include <ECDI/ECDI.h>
 
-// Windows.h 宏防护（DrawText 等宏不污染 ECDI 头声明——同 ModelProbe / VisualTest 先例）
-#ifdef DrawText
-#undef DrawText
-#endif
-
-#include <ECDI/Application/Application.h>
-#include <ECDI/Window/Window.h>
-#include <ECDI/Widget/Panel.h>
-
-#include <memory>
-
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
+int main()
 {
 	ECDI::Application application;
 	ECDI::Window& window = application.Create("Minimal ECDI Consumer", 480, 320);
-	auto panel = std::make_unique<ECDI::Panel>();
-	panel->SetStretch(1);
-	window.GetRootWidget().AddChild(std::move(panel));
-	window.GetRootWidget().Arrange();
+
+	auto& root = window.GetRootWidget();
+	root.SetLayout<ECDI::VerticalLayout>(0, true);
+	root.EmplaceChild<ECDI::Panel>().SetStretch(1);
+
 	window.Show();
 	return application.Run();
 }

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "ECDI/Animation/AnimationToken.h"
 #include "ECDI/Widget/Panel.h"

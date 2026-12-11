@@ -1,4 +1,4 @@
-#include "Render/GDIBackend.h"
+﻿#include "Render/GDIBackend.h"
 
 #include "ECDI/Core/ECDIAssert.h"
 #include "ECDI/Core/Logger.h"

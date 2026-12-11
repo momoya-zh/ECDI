@@ -1,4 +1,4 @@
-#include "ECDI/Core/Logger.h"
+﻿#include "ECDI/Core/Logger.h"
 #include "ECDI/Core/ECDIAssert.h"
 
 #include <Windows.h>

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "ECDI/Core/Point.h"
 #include "ECDI/Core/Rect.h"   // Phase 31：SetBounds/GetBounds 的几何类型

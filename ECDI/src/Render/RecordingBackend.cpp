@@ -1,4 +1,4 @@
-#include "Render/RecordingBackend.h"
+﻿#include "Render/RecordingBackend.h"
 
 namespace ECDI {
 

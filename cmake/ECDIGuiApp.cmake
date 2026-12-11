@@ -1,0 +1,16 @@
+# ECDI GUI application helper (Phase 51)
+# Configures a GUI executable target so user code can write standard cross-platform
+# `int main()` without <Windows.h>, wWinMain, or #undef DrawText boilerplate.
+function(ecdi_configure_gui_app target)
+    if(WIN32)
+        set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
+        if(MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+            target_link_options(${target} PRIVATE "LINKER:/ENTRY:mainCRTStartup")
+            if(MSVC)
+                target_compile_options(${target} PRIVATE /utf-8)
+            endif()
+        elseif(MINGW)
+            target_link_options(${target} PRIVATE -static)
+        endif()
+    endif()
+endfunction()

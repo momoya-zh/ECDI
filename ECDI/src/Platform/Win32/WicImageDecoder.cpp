@@ -1,4 +1,4 @@
-#include "ECDI/Decode/ImageDecoder.h"
+﻿#include "ECDI/Decode/ImageDecoder.h"
 
 #include "ECDI/Core/Logger.h"
 #include "ECDI/Core/String.h"

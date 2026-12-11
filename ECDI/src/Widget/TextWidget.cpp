@@ -1,4 +1,4 @@
-#include "ECDI/Widget/TextWidget.h"
+﻿#include "ECDI/Widget/TextWidget.h"
 
 #include "ECDI/Core/ECDIAssert.h"   // ★ Phase 40：表设施的 FRAMEWORK_ASSERT（截断 / 串身份自检）
 #include "ECDI/Core/Size.h"

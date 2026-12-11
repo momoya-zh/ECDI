@@ -1,4 +1,4 @@
-# Phase 48 · SpanStyle::background 与混排选区按 run 对齐（#90）· 初步设计
+﻿# Phase 48 · SpanStyle::background 与混排选区按 run 对齐（#90）· 初步设计
 
 > 状态：**v1.1（2026-11-18）：吸收初设评审 P1-A..D 与 P2-a..g，放行进详细设计**。
 > 上游 = [phase48-span-background-requirements.md](phase48-span-background-requirements.md)（v1.1，已吸收 P1-1..4 / P2-1..5 与用户 P1-2 方向 A 拍板，无未决闸门）。

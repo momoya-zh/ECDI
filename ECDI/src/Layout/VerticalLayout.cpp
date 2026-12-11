@@ -1,4 +1,4 @@
-#include "ECDI/Layout/VerticalLayout.h"
+﻿#include "ECDI/Layout/VerticalLayout.h"
 
 #include "ECDI/Core/ECDIAssert.h"
 #include "ECDI/Widget/Widget.h"

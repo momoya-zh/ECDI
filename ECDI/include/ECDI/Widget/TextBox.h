@@ -1,9 +1,10 @@
-#pragma once
+﻿#pragma once
 
 #include "ECDI/Animation/AnimationToken.h"
 #include "ECDI/Theme/TextBoxStyle.h"
 #include "ECDI/Widget/TextWidget.h"
 #include "ECDI/Widget/CaretGeometry.h"
+#include "ECDI/Widget/TextInputTarget.h"
 
 #include <functional>
 #include <optional>
@@ -20,9 +21,7 @@ class ScrollBar;    // 前置声明（scrollbar-placement-and-appearance：组�
 /// @details 职责：码点级文本编辑（光标/插入/删除/移动）+ 绘制（白底/文本/光标/焦点框）。
 /// 编辑操作与事件解耦：OnKeyDown/OnCharInput 只做"事件 → 操作"映射，
 /// 逻辑集中在 InsertCodepoint/DeleteBackward 等——可编程、可测试（main.cpp 断言不依赖窗口）。
-class TextBox: public TextWidget{
-
-	friend class Window;   ///< Window 是框架协调者——NotifyIMECompositionUpdate/Commit 转发需访问 protected 状态机（同 Widget.h friend 先例）
+class TextBox: public TextWidget, public TextInputTarget{
 
 public:
 
@@ -193,7 +192,17 @@ public:
 	/// 7.1.3 改名（GPT 二轮）：返回值已是 CaretGeometry（rect + 逻辑可见性），Position 名不副实。
 	/// 平台转换是平台职责（TextBox 零平台依赖，只输出客户区几何）。
 	/// 非 const：测量需经 GetWindow()->GetTextMeasurer()（Window 接口非 const，与 OnMouseButtonDown 同性质）。
-	CaretGeometry GetCaretClientGeometry();
+	CaretGeometry GetCaretClientGeometry() override;
+
+	[[nodiscard]] TextInputTarget* AsTextInputTarget() noexcept override { return this; }
+
+	void OnIMECompositionUpdate(const std::string& compositionText) override {
+		UpdateComposition(compositionText);
+	}
+
+	void OnIMECompositionCommit(const std::string& resultText) override {
+		CommitComposition(resultText);
+	}
 
 protected:
 

@@ -1,4 +1,4 @@
-#include "Platform/Win32/Win32FontSource.h"
+﻿#include "Platform/Win32/Win32FontSource.h"
 
 #include "ECDI/Core/String.h"   // UTF8ToWide（family 是 UTF-8）
 

@@ -8,7 +8,7 @@
 
 **声明与约定**
 
-- 所有 API 结论均以 `include/ECDI/**` 的公共头为准（**102 个**，`find ECDI/include -name '*.h' | wc -l` 可复核）；文中标注 `ECDI/include/...` 的是可直接核对的源头。
+- 所有 API 结论均以 `include/ECDI/**` 的公共头为准（**104 个**，`find ECDI/include -name '*.h' | wc -l` 可复核）；文中标注 `ECDI/include/...` 的是可直接核对的源头。
 - 源码引用一律锚在**符号**（`class Widget`、`Button::OnMouseButtonDown`）而不是行号——行号会随阶段演进漂走，符号不会。
 - 示例默认 **GDI 后端**（`CreateDefaultRenderServices()` 的默认值，Windows 开箱即用）。
 - 框架只支持 **Windows**（Win32 + GDI / WGL）；Win32 头需自备（示例见下方「宏冲突防护」）。
@@ -19,39 +19,27 @@
 ## 1. 五分钟上手：一个窗口 + 一个按钮
 
 ```cpp
-#include <Windows.h>       // wWinMain 入口（WINAPI / HINSTANCE / PWSTR）
+#include <ECDI/ECDI.h>
 
-// Win32 宏防护：DrawText 宏会把 PaintContext::DrawText 改写掉 —— 必须放在 ECDI 头之前
-#ifdef DrawText
-#undef DrawText
-#endif
-
-#include <ECDI/Application/Application.h>
-#include <ECDI/Widget/Button.h>
-#include <ECDI/Widget/Panel.h>
-#include <ECDI/Layout/VerticalLayout.h>
-
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
+int main() {
     using namespace ECDI;
 
     Application application;
     Window& window = application.Create("Hello ECDI", 480, 320);
 
-    Widget& root = window.GetRootWidget();
-    root.SetLayout(std::make_unique<VerticalLayout>(0, /*fillCrossAxis=*/true));
+    auto& root = window.GetRootWidget();
+    root.SetLayout<VerticalLayout>(0, /*fillCrossAxis=*/true);
 
-    auto panel = std::make_unique<Panel>();
-    panel->SetStretch(1);                       // 伸满剩余主轴空间
-    auto button = std::make_unique<Button>("点我");
-    button->SetOnClick([&window] { window.Invalidate(); });
-    panel->AddChild(std::move(button));
-    root.AddChild(std::move(panel));
+    auto& panel = root.EmplaceChild<Panel>();
+    panel.SetStretch(1);                        // 伸满剩余主轴空间
+    auto& button = panel.EmplaceChild<Button>("点我");
+    button.SetOnClick([&window] { window.Invalidate(); });
 
-    root.Arrange();                             // 手动触发一次布局（建树期）
-    window.Show();
+    window.Show();                              // 自动结算脏布局，无需手调 Arrange()
     return application.Run();
 }
 ```
+> **提示**：CMake 中调用 `ecdi_configure_gui_app(<target>)` 即可直接以标准 `int main()` 启动 GUI 应用（无需 `<Windows.h>` / `wWinMain`）。若业务代码自行先 `#include <Windows.h>`，仍建议在 ECDI 头之前保留 `#ifdef DrawText / #undef DrawText`。
 
 **五条铁律**（本节之后的所有内容都在展开它们）：
 
