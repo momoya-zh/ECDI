@@ -7,6 +7,7 @@
 #include "ECDI/Core/CursorShape.h"
 #include "ECDI/Core/Font.h"
 #include "ECDI/Core/Image.h"
+#include "ECDI/Core/Path.h"
 #include "ECDI/Core/Point.h"
 #include "ECDI/Core/Rect.h"
 #include "ECDI/Core/Size.h"

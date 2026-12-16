@@ -22,7 +22,7 @@ ECDI 是一个**教学优先**的框架：它存在的意义，是让任何人�
 
 ## 为什么是 ECDI
 
-多数业余 GUI 项目止步于「一个能显示按钮的窗口」。ECDI 按真实框架的方式建造：严格分层、平台抽象、自研测试套件、库优先的构建方式——并且每个设计决策都有文档（`docs/`，**235 篇**中文设计文档）。
+多数业余 GUI 项目止步于「一个能显示按钮的窗口」。ECDI 按真实框架的方式建造：严格分层、平台抽象、自研测试套件、库优先的构建方式——并且每个设计决策都有文档（`docs/`，**236 篇**中文设计文档）。
 
 ## 它是怎么做出来的
 
@@ -64,7 +64,7 @@ Widget ──▶ PaintContext ──▶ CommandBuffer ──▶ Renderer ──�
 - **浮层与弹层**：窗口级双根拓扑，独立的 `m_overlayRoot` 与三层 Panel（Normal / Modal / Tooltip），逃逸祖先容器裁剪；支持 Light Dismiss（点外关闭，可选穿透 / 吞掉策略）、ESC 关闭、模态焦点陷阱与关闭后焦点恢复、Flip-then-Clamp 锚点跟随、脱树自动关闭
 - **窗口几何与材质**：运行期 `SetBounds` / `GetBounds`（**请求语义**——读回值才是权威）、最小尺寸、雾面衬底（`SetWindowBackdrop`，Acrylic，带明确记录的降级回退）
 - **Shell 集成**：托盘图标（应用级——挂在 `PlatformApplication` 上而非任何 `Window`，所以关掉重建全部窗口它依然在）配原生弹出菜单；窗口级文件拖入（`WM_DROPFILES` → UTF-8 路径列表，`HDROP` 在事件发出前就已释放）。两者都藏在平台接缝之后——公共 API 不暴露任何 Win32 类型。
-- **测试**：自研测试框架（**678** 条用例，2026-12-11，零依赖），带 recording backend 做绘制断言
+- **测试**：自研测试框架（**688** 条用例，2026-12-11，零依赖），带 recording backend 做绘制断言
 
 ## 构建
 
@@ -88,8 +88,8 @@ cmake --build --preset vs2026-debug
 
 | Target | 类型 | 说明 |
 |---|---|---|
-| `ECDI` | 静态库 | 框架本体（`include/ECDI/*.h`——**104** 个公共头；内部实现放在 `src/`） |
-| `ecdi_tests` | 可执行 | 自研测试套件——**678** 条用例（2026-12-11），零依赖 |
+| `ECDI` | 静态库 | 框架本体（`include/ECDI/*.h`——**105** 个公共头；内部实现放在 `src/`） |
+| `ecdi_tests` | 可执行 | 自研测试套件——**688** 条用例（2026-12-11），零依赖 |
 | `modelprobe` | 可执行 | ModelProbe——建在 ECDI 上的真实工具（见下） |
 | `visualtest` | 可执行 | 图像解码的并排目视检查（Phase 11） |
 | `ecdi_public_header_test` | 测试 | 自包含检查：每个公共头作为独立 TU 编译（经 `--target` 选入） |
@@ -138,10 +138,10 @@ int main()
 ## 目录结构
 
 ```
-ECDI/      框架源码（include/ = 104 个公共头，src/ = 实现与测试）
+ECDI/      框架源码（include/ = 105 个公共头，src/ = 实现与测试）
 examples/  消费者：ModelProbe（真实工具）、MinimalApp（库化冒烟测试）、VisualTest；DesktopNest（桌面整理器——应用侧 M1：需求 v1.1 评审通过、初设 v1.3（五个开放问题全部裁决）、详设 v1.3 于 2026-10-09 落盘——三件套齐备、三轮评审吸收完毕、待实施）
 probe-go/  以 RC 资源内嵌进 ModelProbe 的 Go 后端
-docs/      usage.md（API / 使用指南，讲怎么用） + dev/（234 篇设计文档：逐阶段的需求 → 初设 → 详设；含 usage.md 共 235 篇）
+docs/      usage.md（API / 使用指南，讲怎么用） + dev/（235 篇设计文档：逐阶段的需求 → 初设 → 详设；含 usage.md 共 236 篇）
 ```
 
 📚 **设计文档**（中文）：[docs/dev/README.md](docs/dev/README.md)——逐阶段设计稿的完整索引、开发进度与技术债账本。
@@ -173,6 +173,7 @@ docs/      usage.md（API / 使用指南，讲怎么用） + dev/（234 篇设�
 | 49 | 浮层过渡与焦点视觉运行时一致性（`DrawImage` 调制全链 · 稳定命中 · 四控件 `ShowFocusRect` 重定目标 · 跨仓 `PaintProbe`） | ✅ 已收口 2026-11-30（664 用例，头 102，四构建链 Debug 验证） |
 | 50 | `SpanStyle` 文本装饰与行内 span 交互命中（`strikethrough` / `underline` / `cursor` · `TextSpan::id` / `SpanHit` · `GetCursorAt` / `HitTestCodepoint` / `SetOnSpanClick`，`REQ-25`） | ✅ 已收口 2026-12-04（670 用例，头 102，四构建链 Debug 验证） |
 | 51 | API 易用性与移植前减债（`EmplaceChild<T>` / `SetLayout<L>`、`Window::Show()` 自动结算、`ECDI/ECDI.h`、`ecdi_configure_gui_app`、`Application::RunState`、`TextInputTarget` 解耦） | ✅ 已收口 2026-12-11（678 用例，头 104） |
+| 52 | 自由曲线与贝塞尔矢量路径（`Core/Path.h`、`StrokePath`/`FillPath`、`PathCoverage` 精确并集与扫描线填充、GDI/GL 双端一致，关闭 `#48`） | ✅ 已收口 2026-12-11（688 用例，头 105） |
 
 逐阶段的完整叙事——需求 / 初设 / 详设三稿、每轮评审的吸收与版本递增、负对照与机检记录——见 [docs/dev/README.md](docs/dev/README.md)；那是本项目的中文一手账本，也是英文版状态表里那些长段落的中文源头。
 

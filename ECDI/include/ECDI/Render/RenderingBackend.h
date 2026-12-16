@@ -11,6 +11,7 @@
 #include "ECDI/Core/Color.h"
 #include "ECDI/Core/Font.h"
 #include "ECDI/Core/Image.h"
+#include "ECDI/Core/Path.h"
 #include "ECDI/Window/WindowBackdrop.h"   // Phase 32：SetBackdropSurface 的模式枚举（公共叶子头）
 
 #include <cstdint>
@@ -138,6 +139,12 @@ class PlatformRenderContext;   // 前置声明（Initialize 参数 const&——�
 		/// @param cornerRadius 圆角半径（0 = 直角；>0 = 圆角点线框——Button 圆角焦点消费）
 		/// @param color        点线颜色（主题层赋值——Phase 9）
 		virtual void DrawFocusRect(const Rect& rect, float cornerRadius, const Color& color) = 0;
+
+		/// @brief 绘制矢量路径描边（Phase 52）
+		virtual void StrokePath(const Path& path, float width, const Color& color) = 0;
+
+		/// @brief 绘制矢量路径填充（Phase 52）
+		virtual void FillPath(const Path& path, const Color& color, FillRule fillRule) = 0;
 
 		/// @brief 帧结束（后端提交绘制结果：BitBlt/换缓冲）
 		virtual void EndFrame() = 0;

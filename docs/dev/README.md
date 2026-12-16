@@ -22,7 +22,7 @@
 
 ## 开发进度（2026-12-11 更新）
 
-> **当前规模锚点**：测试 **678** 用例 · 公共头文件 **104** · `docs/` **235** 篇文档（分批里程碑与演进史见 [roadmap-deferred.md §8](roadmap-deferred.md)）。
+> **当前规模锚点**：测试 **688** 用例 · 公共头文件 **105** · `docs/` **236** 篇文档（分批里程碑与演进史见 [roadmap-deferred.md §8](roadmap-deferred.md)）。
 
 ### ✅ 已完成
 
@@ -89,6 +89,7 @@
 | Phase 49 | 浮层过渡与焦点视觉运行时一致性（`DrawImage` 调制全链 · 稳定命中 · 四控件 `ShowFocusRect` 重定目标 · 跨仓 `PaintProbe`） | ✅ 收口 2026-11-30（664 用例，头 102，四构建链 Debug 全绿） |
 | Phase 50 | `SpanStyle` 文本装饰与行内 span 交互命中（`strikethrough`/`underline`/`cursor` · `TextSpan::id`/`SpanHit` · `GetCursorAt`/`HitTestCodepoint`/`SetOnSpanClick`，`REQ-25`） | ✅ 收口 2026-12-04（670 用例，头 102，四构建链 Debug 全绿） |
 | Phase 51 | API 易用性与移植前减债（`EmplaceChild`/`SetLayout`、`Show` 自动结算布局、`ECDI.h`、`ecdi_configure_gui_app`、`Application` 状态机、`TextInputTarget` 解耦） | ✅ 收口 2026-12-11（678 用例，头 104） |
+| Phase 52 | 自由曲线与贝塞尔矢量路径（`Core/Path.h`、`StrokePath`/`FillPath`、`PathCoverage` 精确并集与扫描线填充、GDI/GL 双端一致，关闭 `#48`） | ✅ 收口 2026-12-11（688 用例，头 105） |
 
 ### 🔄 当前
 
@@ -665,6 +666,12 @@
 | 文档 | 内容 | 状态 |
 |---|---|---|
 | [phase51-api-ergonomics-and-preport-debt.md](phase51-api-ergonomics-and-preport-debt.md) | 需求/设计与验收记录（`EmplaceChild`/`SetLayout`、`Show` 自动结算、`ECDI.h`、`ecdi_configure_gui_app`、`Application::RunState`、`TextInputTarget` 解耦、`T51-1..8`） | ✅ v1.0 已收口（678 用例） |
+
+## Phase 52 自由曲线与贝塞尔矢量路径（2026-12-11）
+
+| 文档 | 内容 | 状态 |
+|---|---|---|
+| [phase52-bezier-path-rendering.md](phase52-bezier-path-rendering.md) | 需求/设计与验收记录（`Core/Path.h`、`StrokePath`/`FillPath`、`PathCoverage` 精确并集与扫描线填充、GDI/GL 双端一致、`T52-1..10`，关闭 `#48`） | ✅ v1.0 已收口（688 用例） |
 
 ## 专项设计（GDI 混合字体基线与下伸部防护，✅ 2026-11-15）
 

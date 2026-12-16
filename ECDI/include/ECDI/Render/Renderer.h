@@ -45,7 +45,11 @@ namespace ECDI {
 		void ExecuteCommand(const DrawImageCommand& cmd, float scale);        // Phase 8
 		void ExecuteCommand(const PushClipCommand& cmd, float scale);         // Phase 8（状态命令）
 		void ExecuteCommand(const PopClipCommand& cmd, float scale);          // Phase 8（状态命令）
-		void ExecuteCommand(const DrawFocusRectCommand& cmd, float scale);    // Phase 8
+		void ExecuteCommand(const DrawFocusRectCommand& cmd, float scale);
+
+		void ExecuteCommand(const StrokePathCommand& cmd, float scale);
+
+		void ExecuteCommand(const FillPathCommand& cmd, float scale);    // Phase 8
 		RenderingBackend& m_backend;
 	};
 

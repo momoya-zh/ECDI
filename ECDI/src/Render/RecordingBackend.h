@@ -85,6 +85,20 @@ namespace ECDI {
 			Color color;
 		};
 
+		struct StrokePathDraw
+		{
+			Path path;
+			float width = 1.0f;
+			Color color;
+		};
+
+		struct FillPathDraw
+		{
+			Path path;
+			Color color;
+			FillRule fillRule = FillRule::NonZero;
+		};
+
 		std::vector<DrawCall> draws;   ///< DrawRect 记录（公开，测试断言）
 
 		std::vector<TextDraw> textDraws;   ///< DrawText 记录（公开，测试断言）
@@ -95,6 +109,8 @@ namespace ECDI {
 		std::vector<ImageDraw> imageCalls;          ///< DrawImage 记录（Phase 8）
 		std::vector<ClipOp> clipOps;                ///< Push/Pop 共列保序（Phase 8）
 		std::vector<FocusRectDraw> focusRectCalls;  ///< DrawFocusRect 记录（Phase 8）
+		std::vector<StrokePathDraw> strokePathDraws;///< StrokePath 记录（Phase 52）
+		std::vector<FillPathDraw> fillPathDraws;    ///< FillPath 记录（Phase 52）
 		std::vector<Color> frameBackgrounds;        ///< BeginFrame 记录（Phase 18）：每帧清屏底色（**原样**记录——链路不替调用方做决策）
 
 		void BeginFrame(const Color& background) override { frameBackgrounds.push_back(background); }           
@@ -121,6 +137,10 @@ namespace ECDI {
 		void PopClip() override;                                         // Phase 8（isPush=false）
 
 		void DrawFocusRect(const Rect& rect, float cornerRadius, const Color& color) override;   // Phase 8 + 9.5 R4 圆角
+
+		void StrokePath(const Path& path, float width, const Color& color) override;             // Phase 52
+
+		void FillPath(const Path& path, const Color& color, FillRule fillRule) override;         // Phase 52
 
 		void EndFrame() override {}
 

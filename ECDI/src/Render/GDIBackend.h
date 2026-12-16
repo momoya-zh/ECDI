@@ -48,6 +48,8 @@ public:
 	void DrawArc(const Point& center, float radius,
 	             float startAngleDeg, float sweepAngleDeg,
 	             float width, const Color& color) override;    ///< Phase 33：覆盖度网格 → PatchSurface（无 legacy 弧降级——L33-1 有意）
+	void StrokePath(const Path& path, float width, const Color& color) override;   ///< Phase 52：矢量路径描边
+	void FillPath(const Path& path, const Color& color, FillRule fillRule) override;   ///< Phase 52：矢量路径填充
 	void DrawRoundedRect(const Rect& rect, float cornerRadius,
 	                     const Color& color) override;              ///< Phase 8 §8.2：NULL_PEN + RoundRect
 	void DrawImage(const Rect& dest, const Image& image, const Color& color) override;  ///< Phase 8 §8.3 + Phase 49：DIB + 调制 + AlphaBlend

@@ -70,6 +70,10 @@ public:
 	void DrawArc(const Point& center, float radius,
 	             float startAngleDeg, float sweepAngleDeg,
 	             float width, const Color& color) override;
+
+	void StrokePath(const Path& path, float width, const Color& color) override;
+
+	void FillPath(const Path& path, const Color& color, FillRule fillRule) override;
 	void DrawRoundedRect(const Rect& rect, float cornerRadius,
 	                     const Color& color) override;
 	void DrawImage(const Rect& dest, const Image& image, const Color& color) override;

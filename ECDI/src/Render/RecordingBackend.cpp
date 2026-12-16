@@ -73,4 +73,14 @@ namespace ECDI {
 		focusRectCalls.emplace_back(FocusRectDraw{ rect, cornerRadius, color });
 	}
 
+	void RecordingBackend::StrokePath(const Path& path, float width, const Color& color)
+	{
+		strokePathDraws.emplace_back(StrokePathDraw{ path, width, color });
+	}
+
+	void RecordingBackend::FillPath(const Path& path, const Color& color, FillRule fillRule)
+	{
+		fillPathDraws.emplace_back(FillPathDraw{ path, color, fillRule });
+	}
+
 }

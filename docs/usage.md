@@ -8,7 +8,7 @@
 
 **声明与约定**
 
-- 所有 API 结论均以 `include/ECDI/**` 的公共头为准（**104 个**，`find ECDI/include -name '*.h' | wc -l` 可复核）；文中标注 `ECDI/include/...` 的是可直接核对的源头。
+- 所有 API 结论均以 `include/ECDI/**` 的公共头为准（**105 个**，`find ECDI/include -name '*.h' | wc -l` 可复核）；文中标注 `ECDI/include/...` 的是可直接核对的源头。
 - 源码引用一律锚在**符号**（`class Widget`、`Button::OnMouseButtonDown`）而不是行号——行号会随阶段演进漂走，符号不会。
 - 示例默认 **GDI 后端**（`CreateDefaultRenderServices()` 的默认值，Windows 开箱即用）。
 - 框架只支持 **Windows**（Win32 + GDI / WGL）；Win32 头需自备（示例见下方「宏冲突防护」）。
@@ -600,7 +600,7 @@ private:
 ```
 
 `PaintContext` 绘制门面（`Render/PaintContext.h:22-104`）：`DrawRect / DrawText / DrawLine / DrawArc /
-DrawRoundedRect / DrawImage(dest, img, color=White) / PushClip / PopClip / DrawFocusRect / IsRectVisible / MeasureText / LineHeight`。
+DrawRoundedRect / DrawImage(dest, img, color=White) / StrokePath / FillPath / PushClip / PopClip / DrawFocusRect / IsRectVisible / MeasureText / LineHeight`。
 **坐标语义 = 最终坐标零坐标逻辑**：控件算好对齐后原样传。`MeasureText` 与 `DrawText` 必须同源
 （同一个 `TextMeasurer`，经 `ctx.GetTextMeasurer()`）。
 

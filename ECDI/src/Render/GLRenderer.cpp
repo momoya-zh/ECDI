@@ -3,7 +3,8 @@
 #include "ECDI/Core/ECDIAssert.h"             // FRAMEWORK_ASSERT（决策 32 同构：Begin/End 严格配对）
 #include "ECDI/Core/Logger.h"
 #include "Platform/Win32/Win32RenderContext.h"   // ★ 取 HWND（同 GDIBackend / GDITextMeasurer 先例）
-#include "Render/ArcCoverage.h"                   // ★ Phase 33：弧覆盖度生成器（与 LineCoverage 同族）
+#include "Render/ArcCoverage.h"
+#include "Render/PathCoverage.h"                   // ★ Phase 33：弧覆盖度生成器（与 LineCoverage 同族）
 #include "Render/BackendContract.h"               // ★ 审计 #62：共享契约件（H3 守卫 / M17 吸附）
 #include "Render/FontEngine.h"                   // 诊断用（RasterizeCount）
 #include "Render/Utf8Decode.h"
@@ -570,6 +571,42 @@ void GLRenderer::DrawArc(const Point& center, float radius,
 	TexturedQuad(slot.texture, slot.x, slot.y, grid.width, grid.height,
 	             static_cast<float>(grid.originX), static_cast<float>(grid.originY),
 	             static_cast<float>(grid.width), static_cast<float>(grid.height));
+}
+
+void GLRenderer::StrokePath(const Path& path, float width, const Color& color)
+{
+	if (!m_ready)
+	{
+		return;
+	}
+	const LineCoverageGrid grid = GeneratePathStrokeCoverage(path, width);
+	if (grid.Empty())
+	{
+		return;
+	}
+	if (!DrawCoverageGridDirect(grid, color))
+	{
+		Logger::Log(LogLevel::Warning,
+		            L"GLRenderer: path stroke direct upload failed - path skipped");
+	}
+}
+
+void GLRenderer::FillPath(const Path& path, const Color& color, FillRule fillRule)
+{
+	if (!m_ready)
+	{
+		return;
+	}
+	const LineCoverageGrid grid = GeneratePathFillCoverage(path, fillRule);
+	if (grid.Empty())
+	{
+		return;
+	}
+	if (!DrawCoverageGridDirect(grid, color))
+	{
+		Logger::Log(LogLevel::Warning,
+		            L"GLRenderer: path fill direct upload failed - path skipped");
+	}
 }
 
 void GLRenderer::DrawRoundedRect(const Rect& rect, float cornerRadius, const Color& color)

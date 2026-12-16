@@ -33,6 +33,34 @@ namespace ECDI {
 			return length * scale;
 		}
 
+		Path ScalePath(const Path& path, float scale)
+		{
+			if (scale == 1.0f) {
+				return path;
+			}
+			Path scaled;
+			for (const auto& seg : path.Segments()) {
+				switch (seg.verb) {
+					case PathVerb::MoveTo:
+						scaled.MoveTo(ScalePoint(seg.p1, scale));
+						break;
+					case PathVerb::LineTo:
+						scaled.LineTo(ScalePoint(seg.p1, scale));
+						break;
+					case PathVerb::QuadTo:
+						scaled.QuadTo(ScalePoint(seg.p1, scale), ScalePoint(seg.p2, scale));
+						break;
+					case PathVerb::CubicTo:
+						scaled.CubicTo(ScalePoint(seg.p1, scale), ScalePoint(seg.p2, scale), ScalePoint(seg.p3, scale));
+						break;
+					case PathVerb::Close:
+						scaled.Close();
+						break;
+				}
+			}
+			return scaled;
+		}
+
 	}
 
 	Renderer::Renderer(RenderingBackend& backend)
@@ -125,6 +153,17 @@ namespace ECDI {
 	{
 		m_backend.DrawFocusRect(ScaleRect(cmd.rect, scale),
 		                         ScaleLength(cmd.cornerRadius, scale), cmd.color);
+	}
+
+	void Renderer::ExecuteCommand(const StrokePathCommand& cmd, float scale)
+	{
+		m_backend.StrokePath(ScalePath(cmd.path, scale),
+		                     ScaleLength(cmd.width, scale), cmd.color);
+	}
+
+	void Renderer::ExecuteCommand(const FillPathCommand& cmd, float scale)
+	{
+		m_backend.FillPath(ScalePath(cmd.path, scale), cmd.color, cmd.fillRule);
 	}
 
 }

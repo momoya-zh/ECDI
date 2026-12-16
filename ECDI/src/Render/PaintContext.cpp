@@ -119,6 +119,18 @@ namespace ECDI {
 
 	}
 
+	void PaintContext::StrokePath(const Path& path, float width, const Color& color){
+
+		m_commands.emplace_back(StrokePathCommand{ path, width, color });
+
+	}
+
+	void PaintContext::FillPath(const Path& path, const Color& color, FillRule fillRule){
+
+		m_commands.emplace_back(FillPathCommand{ path, color, fillRule });
+
+	}
+
 	Size PaintContext::MeasureText(const Font& font, const std::string& text){
 
 		// 转发测量器（D2：测量帧无关，任何时刻可测）

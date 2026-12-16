@@ -4,7 +4,8 @@
 #include "ECDI/Core/Logger.h"
 #include "ECDI/Core/String.h"
 #include "Platform/Win32/Win32RenderContext.h"
-#include "Render/ArcCoverage.h"       // ★ Phase 33：弧覆盖度生成器（与 LineCoverage 同族）
+#include "Render/ArcCoverage.h"
+#include "Render/PathCoverage.h"       // ★ Phase 33：弧覆盖度生成器（与 LineCoverage 同族）
 #include "Render/BackendContract.h"   // ★ 审计 #62：共享契约件（H3 图像可用性守卫）
 #include "Render/CoverageRaster.h"
 #include "Render/LineCoverage.h"
@@ -1132,6 +1133,72 @@ void GDIBackend::DrawArc(const Point& center, float radius,
 	{
 		Logger::Log(LogLevel::Warning,
 		            L"GDIBackend: patch surface unavailable - arc skipped");
+		return;
+	}
+
+	RasterizeMask(static_cast<std::uint8_t*>(m_patchSurface.bits),
+	              m_patchSurface.width * 4, *raster, color);
+	BlendPatch(m_memoryDC, raster->originX, raster->originY, raster->width, raster->height);
+}
+
+void GDIBackend::StrokePath(const Path& path, float width, const Color& color)
+{
+	const int samples = m_cornerMaskCache.GetSamples();
+	const LineCoverageGrid grid = GeneratePathStrokeCoverage(path, width, samples);
+	if (grid.Empty())
+	{
+		return;
+	}
+
+	LineCoverageGrid binary;
+	const LineCoverageGrid* raster = &grid;
+	if (!m_antiAliasing)
+	{
+		binary = grid;
+		for (std::uint8_t& c : binary.coverage)
+		{
+			c = (c > 0) ? 255 : 0;
+		}
+		raster = &binary;
+	}
+
+	if (!m_patchSurface.Ensure(m_memoryDC, raster->width, raster->height))
+	{
+		Logger::Log(LogLevel::Warning,
+		            L"GDIBackend: patch surface unavailable - path stroke skipped");
+		return;
+	}
+
+	RasterizeMask(static_cast<std::uint8_t*>(m_patchSurface.bits),
+	              m_patchSurface.width * 4, *raster, color);
+	BlendPatch(m_memoryDC, raster->originX, raster->originY, raster->width, raster->height);
+}
+
+void GDIBackend::FillPath(const Path& path, const Color& color, FillRule fillRule)
+{
+	const int samples = m_cornerMaskCache.GetSamples();
+	const LineCoverageGrid grid = GeneratePathFillCoverage(path, fillRule, samples);
+	if (grid.Empty())
+	{
+		return;
+	}
+
+	LineCoverageGrid binary;
+	const LineCoverageGrid* raster = &grid;
+	if (!m_antiAliasing)
+	{
+		binary = grid;
+		for (std::uint8_t& c : binary.coverage)
+		{
+			c = (c > 0) ? 255 : 0;
+		}
+		raster = &binary;
+	}
+
+	if (!m_patchSurface.Ensure(m_memoryDC, raster->width, raster->height))
+	{
+		Logger::Log(LogLevel::Warning,
+		            L"GDIBackend: patch surface unavailable - path fill skipped");
 		return;
 	}
 

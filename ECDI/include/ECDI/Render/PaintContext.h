@@ -15,6 +15,7 @@
 #include "ECDI/Core/Color.h"
 #include "ECDI/Core/Font.h"
 #include "ECDI/Core/Image.h"
+#include "ECDI/Core/Path.h"
 #include "ECDI/Render/RenderCommand.h"
 #include "ECDI/Render/TextMeasurer.h"
 
@@ -87,6 +88,13 @@ namespace ECDI {
 
 		/// @brief 绘制焦点框（Phase 8：指定颜色点线框，颜色由主题层赋值——Phase 9；9.5 R4 加圆角）
 		void DrawFocusRect(const Rect& rect, float cornerRadius, const Color& color);
+
+		/// @brief 绘制矢量路径描边（Phase 52：支持直线/二次与三次贝塞尔曲线，原样入命令）
+		void StrokePath(const Path& path, float width, const Color& color);
+
+		/// @brief 绘制矢量路径填充（Phase 52：支持 NonZero / EvenOdd 填充规则，原样入命令）
+		void FillPath(const Path& path, const Color& color,
+		              FillRule fillRule = FillRule::NonZero);
 
 		/// @brief 测量文本尺寸（转发 m_measurer，D2 帧无关）
 		Size MeasureText(const Font& font, const std::string& text);

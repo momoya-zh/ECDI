@@ -1,6 +1,6 @@
 ﻿# ECDI 延期事项排期总表（roadmap-deferred）
 
-> 状态：v2.125（2026-12-11）｜Phase 51 API 易用性与移植前减债已收口 · 排期总表
+> 状态：v2.126（2026-12-11）｜Phase 52 自由曲线与贝塞尔矢量路径已收口 · 排期总表
 > 作用：汇总全项目延期 / 记账 / 待做 / 已收口决策及重启条件；详细三件套与验收读数见各 Phase 文档与 [docs/dev/README.md](README.md)。
 
 ## 1. Phase 7 平台抽象 + 测试体系（v1.0 转库前硬性前置；2026-08-15 裁决拆 7.1/7.2）
@@ -162,6 +162,7 @@
 | **96** | **GL 后端能力与观感对齐收尾（跨屏 DPI / `Descent` · HKCU 字体与多字体回退 · 雾面衬底 · 超大线/弧直传 · `floor` 量化统一 · 内嵌点阵解码）** | 跨后端对齐（关闭 `#75` ①） | **2026-11-26** | `FontEngine` 补 `Dpi()`/`Descent()`/`ResolveGlyph()` 回退链与 `FT_PIXEL_MODE_MONO` 1bpp 点阵解码；`FreeTypeTextMeasurer` 实时同步窗口 DPI 并覆写 `Descent()`；`Win32FontSource` 支持 `HKCU` 用户字体与系统回退表；`GLRenderer` 接入 `SetBackdropSurface`（含 `PFD_SUPPORT_COMPOSITION` / `glBlendFuncSeparate`）、`DrawCoverageGridDirect`（突破 1024 图集上限）、`PushClip`/`DrawFocusRect`/`DrawRoundedRect` 统一 `QuantizeEdge`、`LineSlot` 补原点键与长文本裁剪剔除；四构建链 `651/651` 全绿并通过 `ModelProbe --gl` 实机目视对照。 |
 | **80** | **动画驱动连续几何变化与布局管线无接缝**（`CollapsiblePanel` 基准抹零防护 + 父布局 0 帧滞后重排 + 中途 Toggle 基准保护） | 体验缺陷（依赖 #79） | **2026-11-26** | `Widget` 增受保护只读查询 `IsInLayoutArrange()` / `HasParentLayout()`；`CollapsiblePanel` 区分布局期跨轴 `SetSize` 与外部基准定义、防 `fillCrossAxis` 抹零 `m_expandedRect`、父挂 Layout 时交由父布局定位于帧首 `SettleLayoutIfDirty` 0 帧滞后重排，并加 `m_animating` 防中途 Toggle 污染展开基准（651→653）。 |
 | **90** | **`SpanStyle::background` 与混排选区按 run 对齐**（`REQ-21`） | 能力缺口 | **Phase 48**（2026-11-19） | `SpanStyle::background` 行内底色块 + 按 run 推进选区高亮（`7f1f49a`，631→638，四构建链 Debug 全绿）。 |
+| **48** | **`DrawPolyline` 折线原语（`Path::StrokePath` 精确并集）** | 形态记账（Phase 24 划出） | **Phase 52**（2026-12-11） | 由 `Core/Path.h` + `PathCoverage` `uint64_t` 位掩码精确并集收口，消除多段折线交汇接缝残差。 |
 
 ### 🔲 待做（未闭环 / 已立项排期 —— 按顺位）
 
@@ -178,7 +179,6 @@
 | **44** | **后端可替换性边界**（`M-4` 已于 Phase 26 收口；剩余 **`M-1`** TextMeasurer 纯抽象化、**`M-2`** FontHandle / 纹理资源管理升级） | 架构边界记账 | — | 其余已就绪面与历史验证口径见 Phase 26 文档。**重启条件 `R-1..R-5`**：第二个非 Win32 后端 / Direct2D 启动、硬件纹理图集跨窗口共享、或独立渲染进程架构需求出现。 |
 | **45** | **3D 渲染扩展边界**——3D 不进入 ECDI Core Rendering Pipeline | 架构边界记账 | 最低 | 保持与 2D UI 管线解耦，真实 3D 场景一律走旁路独立表面（SwapChain / NativeViewport Host）接入。 |
 | **47** | **逐文件自定义图标** | 形态记账（Phase 21 有意划出） | — | `SHGFI_USEFILEATTRIBUTES` 按属性/扩展名解析，刻意不读 `.exe`/快捷方式内嵌或 per-folder 自定义图标。**重启条件**：出现依赖真实逐文件缩略图/内嵌图标的文件管理器类消费者。 |
-| **48** | **`DrawPolyline` 折线原语** | 形态记账（Phase 24 划出） | — | 将多段共端点折线作为单一路径求并集覆盖度以根治 `C-SEAM` 接缝残差。**重启条件**：当前 `C-SEAM` 残差阈值（<=28/255）无法满足新图标/图表控件目视要求时。 |
 | **53** | **渲染表现力扩展群**（非对称圆角 · 阴影/发光 · 逐边边框 · 字距/小型大写） | 能力缺口记账 | 按外部需求重估 | 原群内「富文本 styled spans」已于 2026-11-07 拆出另立 **#88**（Phase 44/45 关闭）；其余小原语随真实外部消费需求逐项触发评估。 |
 | **54** | **文本动画原语**（打字点 / 脉冲指示等逐帧文本动画） | 能力缺口记账 | 不立项 | 应用侧以 `SetText` + Timer 可充分替代。**重启条件**：出现高频跨控件通用需求或应用侧实现成本实证过高。 |
 | **56** | **半透明图像与雾面材质的按源 alpha 合成** | 能力缺口记账（Phase 32 已知限制） | 不阻塞 | 当前 `DrawImage` 雾面分支将半透明像素先同清屏色合成后整体按 A=255 写回。**重启条件**：雾面窗内出现真实半透明图像/插画消费者时，沿 K② 预乘规则补做按源 alpha over。 |
@@ -189,6 +189,7 @@
 
 ## 8. 修订记录
 
+- v2.126（2026-12-11）**Phase 52（自由曲线与贝塞尔矢量路径）实施并收口（用例 `678 → 688`，公共头 `104 → 105`，文档 `235 → 236`，关闭 `#48`）**：① 新增 `ECDI/Core/Path.h`（`MoveTo`/`LineTo`/`QuadTo`/`CubicTo`/`Close` + `FillRule::NonZero/EvenOdd`）；② 贯通 `PaintContext::StrokePath/FillPath` → `RenderCommand` → `Renderer` DPI 缩放 → `RenderingBackend` / `RecordingBackend`；③ 实现纯 CPU `PathCoverage`（自适应 De Casteljau 细分、`uint64_t` 精确并集描边消除接缝、超采样扫描线填充），接入 `GDIBackend` 与 `GLRenderer` 并通过 `PathTests`（10 用例含 GDI/GL 双端像素对比）。
 - v2.125（2026-12-11）**Phase 51（API 易用性与移植前减债）实施并收口（用例 `670 → 678`，公共头 `102 → 104`，文档 `234 → 235`）**：① `Widget::EmplaceChild<T>` / `Widget::SetLayout<L>`、`Window::Show()` 自动结算脏布局与聚合公共头 `ECDI/ECDI.h`；② `cmake/ECDIGuiApp.cmake`（`ecdi_configure_gui_app`）支持用户侧直接以标准 `int main()` 启动 GUI 应用（`MinimalApp` 已迁移，零 `<Windows.h>` / `wWinMain`）；③ `Application` 引入原子 `RunState` 状态机与 `IsRunning()` 修复 `Run()` 前 `Exit()` 语义；④ 引入 `TextInputTarget` 与 `Widget::AsTextInputTarget()`，移除 `Window.cpp` 对 `TextBox.h` 与 `dynamic_cast<TextBox*>` 的耦合；⑤ 将 `audit/` 纳入 `.gitignore`。
 - v2.124（2026-12-11）**Phase 48（#90）、平滑滚动（#32 部分）、Phase 49 与 Phase 50（REQ-25）台账收口与四链终验确认（用例 670，公共头 102，文档 234）**：① 将 `#90`（Phase 48，`7f1f49a`，631→638）由「🔲 待做」迁入「✅ 已完成」；② 更新 `#32` 记账为平滑滚动已实现（`24fb1ff`，638→646），保留惯性/弹性滚动；③ 同步 Phase 49（`df92202`，653→664）与 Phase 50（`b526b61`，664→670，`REQ-25`）四构建链 Debug 全绿状态；④ 完成 `doc_lint` L01/L02 卫生修复与根目录临时产物清理。
 - v2.123（2026-11-26）**#80（动画驱动连续几何变化与布局管线无接缝）实施并由「🔲 待做」迁入「✅ 已完成」（用例 `651 → 653`，公共头 `102` 不变）**：`Widget` 增 `protected` 只读查询 `IsInLayoutArrange()` / `HasParentLayout()`；`CollapsiblePanel` 修复 `VerticalLayout`/`HorizontalLayout` `fillCrossAxis` 抹零展开基准与中途 Toggle 污染基准缺陷，父挂 Layout 时由 `Widget::SetSize` 置脏根布局并在帧首 `SettleLayoutIfDirty` 实现 0 帧滞后同步重排（新增 `FillCrossAxisDoesNotWipeBasis` 与 `AnimationDrivesParentLayoutZeroLag` 2 条测试）。

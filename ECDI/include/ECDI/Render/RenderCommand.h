@@ -5,6 +5,7 @@
 #include "ECDI/Core/Color.h"
 #include "ECDI/Core/Font.h"
 #include "ECDI/Core/Image.h"
+#include "ECDI/Core/Path.h"
 
 #include <variant>
 #include <vector>
@@ -101,6 +102,22 @@ namespace ECDI {
 		Color color;        ///< 点线颜色（主题层赋值）
 	};
 
+	/// @brief 绘制矢量路径描边命令（纯数据，Phase 52）
+	struct StrokePathCommand
+	{
+		Path path;
+		float width = 1.0f;
+		Color color;
+	};
+
+	/// @brief 绘制矢量路径填充命令（纯数据，Phase 52）
+	struct FillPathCommand
+	{
+		Path path;
+		Color color;
+		FillRule fillRule = FillRule::NonZero;
+	};
+
 	/// @brief 渲染命令 = 类型安全的 variant 多类型表示（决策 3）
 	/// @details 新增命令类型必须同步给 Renderer 加 ExecuteCommand 重载——
 	/// std::visit 穷尽性保证漏加即编译错误（决策 36）。
@@ -108,7 +125,8 @@ namespace ECDI {
 	using RenderCommand = std::variant<
 		DrawRectCommand, DrawTextCommand,
 		DrawLineCommand, DrawArcCommand, DrawRoundedRectCommand, DrawImageCommand,
-		PushClipCommand, PopClipCommand, DrawFocusRectCommand>;
+		PushClipCommand, PopClipCommand, DrawFocusRectCommand,
+		StrokePathCommand, FillPathCommand>;
 
 	/// @brief 命令缓冲 = vector（决策 4，Window 持有跨帧复用，读写靠引用形态分离）
 	using CommandBuffer = std::vector<RenderCommand>;
