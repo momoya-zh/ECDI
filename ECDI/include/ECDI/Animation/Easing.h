@@ -27,5 +27,68 @@ enum class Easing{
 ///          ——那会掩盖未来枚举，同 `EventRouter` M21 的穷尽性纪律）。
 float ApplyEasing(Easing easing, float t) noexcept;
 
+/// @brief 三次贝塞尔缓动曲线（P0=(0,0), P1=(x1,y1), P2=(x2,y2), P3=(1,1)）
+struct CubicBezier{
+
+	float x1 = 0.0f;
+	float y1 = 0.0f;
+	float x2 = 1.0f;
+	float y2 = 1.0f;
+
+	constexpr CubicBezier() noexcept = default;
+	constexpr CubicBezier(float x1_, float y1_, float x2_, float y2_) noexcept
+		: x1(x1_), y1(y1_), x2(x2_), y2(y2_){}
+
+	constexpr bool operator==(const CubicBezier& other) const noexcept = default;
+
+	/// @brief 计算归一化进度 t ∈ [0,1] 对应的曲线输出 y
+	[[nodiscard]] float Evaluate(float t) const noexcept;
+
+};
+
+/// @brief 统一缓动曲线值类型（兼容既有 Easing 枚举与 CubicBezier，含 Fluent 2 预设）
+class EasingCurve{
+public:
+
+	constexpr EasingCurve(Easing easing = Easing::Linear) noexcept
+		: m_isBezier(false), m_easing(easing){}
+
+	constexpr EasingCurve(CubicBezier bezier) noexcept
+		: m_isBezier(true), m_bezier(bezier){}
+
+	[[nodiscard]] float Evaluate(float t) const noexcept{
+		return m_isBezier ? m_bezier.Evaluate(t) : ApplyEasing(m_easing, t);
+	}
+
+	[[nodiscard]] constexpr bool IsCubicBezier() const noexcept{ return m_isBezier; }
+
+	/// @brief Fluent 2 标准减速曲线（快出慢停）
+	[[nodiscard]] static constexpr CubicBezier Decelerate() noexcept{
+		return CubicBezier{ 0.0f, 0.0f, 0.0f, 1.0f };
+	}
+
+	/// @brief Fluent 2 柔和减速曲线
+	[[nodiscard]] static constexpr CubicBezier FluentDecelerate() noexcept{
+		return CubicBezier{ 0.1f, 0.9f, 0.2f, 1.0f };
+	}
+
+	/// @brief Fluent 2 加速曲线（慢出快收）
+	[[nodiscard]] static constexpr CubicBezier Accelerate() noexcept{
+		return CubicBezier{ 0.7f, 0.0f, 1.0f, 0.5f };
+	}
+
+	/// @brief 标准对称贝塞尔曲线
+	[[nodiscard]] static constexpr CubicBezier Standard() noexcept{
+		return CubicBezier{ 0.2f, 0.0f, 0.0f, 1.0f };
+	}
+
+private:
+
+	bool m_isBezier = false;
+	Easing m_easing = Easing::Linear;
+	CubicBezier m_bezier{};
+
+};
+
 }
 

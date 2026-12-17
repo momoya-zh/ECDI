@@ -80,6 +80,15 @@ namespace ECDI {
 		/// @brief 裁剪出栈（Phase 8：状态命令，与 PushClip 成对使用）
 		void PopClip();
 
+		/// @brief 透明度入栈（Phase 53 / REQ-26-D：与当前累计透明度相乘）
+		void PushOpacity(float opacity);
+
+		/// @brief 透明度出栈（与 PushOpacity 成对使用）
+		void PopOpacity();
+
+		/// @brief 当前累计透明度 [0, 1]
+		[[nodiscard]] float GetCurrentOpacity() const noexcept { return m_effectiveOpacity; }
+
 		/// @brief 视口剔除判据（Phase 27：rect 与当前累计裁剪的交集宽、高均严格 > 0？）
 		/// @details 供 Widget::Paint 在 PushClip 之前判定——false = 整段跳过本子树
 		/// （PushClip/OnPaint/children/PopClip 均不发生，C27-2）。
@@ -122,6 +131,11 @@ namespace ECDI {
 		/// @brief 累计裁剪求交（私有——公共面只有 bool 判交，初设 Q5/YAGNI）
 		/// @return 交集矩形（可为零面积——不钳制，求交结果原样入栈）
 		Rect Intersection(const Rect& rect) const;
+
+		Color ApplyOpacity(const Color& color) const noexcept;
+
+		std::vector<float> m_opacityStack;
+		float m_effectiveOpacity = 1.0f;
 	};
 
 }

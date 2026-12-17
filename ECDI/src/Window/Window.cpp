@@ -44,21 +44,6 @@ namespace{
 		}
 	}
 
-	void MultiplyCommandAlpha(RenderCommand& cmd, float alpha) noexcept{
-		std::visit([alpha](auto& c){
-			using T = std::decay_t<decltype(c)>;
-			if constexpr (std::is_same_v<T, DrawRectCommand>
-				|| std::is_same_v<T, DrawTextCommand>
-				|| std::is_same_v<T, DrawLineCommand>
-				|| std::is_same_v<T, DrawArcCommand>
-				|| std::is_same_v<T, DrawRoundedRectCommand>
-				|| std::is_same_v<T, DrawImageCommand>
-				|| std::is_same_v<T, DrawFocusRectCommand>){
-				c.color.a *= alpha;
-			}
-		}, cmd);
-	}
-
 }
 
 // ★★ 审计 M3 / M4（仅订正注释——不改行为）：本类的判空风格**故意不统一**，
@@ -531,6 +516,30 @@ Rect Window::GetBounds() const{
 	}
 
 	return m_platformWindow->GetBounds();
+
+}
+
+bool Window::RevealInFileManager(const std::string& path){
+
+	if (!m_platformWindow){
+
+		return false;
+
+	}
+
+	return m_platformWindow->RevealInFileManager(path);
+
+}
+
+bool Window::OpenExternal(const std::string& target){
+
+	if (!m_platformWindow){
+
+		return false;
+
+	}
+
+	return m_platformWindow->OpenExternal(target);
 
 }
 
@@ -1374,13 +1383,13 @@ void Window::PaintOverlayTree(PaintContext& ctx) {
 
 			const int dx = static_cast<int>(std::lround(entry->slideOffsetX));
 			const int dy = static_cast<int>(std::lround(entry->slideOffsetY));
-			const size_t cmdStart = m_commands.size();
+			const bool pushOpacity = (entry->opacity < 0.999f);
+			if (pushOpacity) {
+				ctx.PushOpacity(entry->opacity);
+			}
 			child->Paint(ctx, dx, dy);
-
-			if (entry->opacity < 0.999f) {
-				for (size_t k = cmdStart; k < m_commands.size(); ++k) {
-					MultiplyCommandAlpha(m_commands[k], entry->opacity);
-				}
+			if (pushOpacity) {
+				ctx.PopOpacity();
 			}
 		}
 	};

@@ -56,6 +56,7 @@ int ECDI::Test::RunAllTests()
     RegisterOverlayTests();             // ★ Phase 42（#81）：Window 级浮层根（批 0 负对照组 T42-1, T42-2）
     RegisterApiErgonomicsTests();       // ★ Phase 51：API 易用性与移植前减债（T51-1..T51-8）
     RegisterPathTests();               // ★ Phase 52：自由曲线与贝塞尔矢量路径（T52-1..T52-10）
+    RegisterShellAndVisualTests();     // ★ Phase 53：Shell 打开/定位与 Widget 视觉通道
 
     TestRunner runner;
     runner.Run(GetTestRegistry());

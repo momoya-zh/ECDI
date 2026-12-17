@@ -1,7 +1,13 @@
 ﻿#pragma once
 
+#include "ECDI/Animation/Animation.h"
 #include "ECDI/Animation/AnimationToken.h"
+#include "ECDI/Animation/Easing.h"
 #include "ECDI/Widget/Panel.h"
+
+#include <chrono>
+#include <functional>
+#include <optional>
 
 namespace ECDI{
 
@@ -79,6 +85,37 @@ public:
 	/// @note public（基类 Widget::SetSize 即 public virtual，override 保持 public——用户须能设定面板尺寸）
 	void SetSize(int w, int h) override;
 
+	[[nodiscard]] bool ClipsChildren() const noexcept override { return true; }
+
+	// ── 动效与布局联动配置（Phase 53 / REQ-26-B/C/D）──────────────
+
+	void SetAnimationDuration(std::chrono::milliseconds duration) noexcept;
+	[[nodiscard]] std::chrono::milliseconds GetAnimationDuration() const noexcept { return m_duration; }
+
+	void SetExpandEasing(EasingCurve easing) noexcept { m_expandEasing = easing; }
+	void SetCollapseEasing(EasingCurve easing) noexcept { m_collapseEasing = easing; }
+	void SetEasing(EasingCurve easing) noexcept { m_expandEasing = easing; m_collapseEasing = easing; }
+
+	void SetSpringSpec(std::optional<SpringSpec> spec) noexcept { m_springSpec = spec; }
+	[[nodiscard]] const std::optional<SpringSpec>& GetSpringSpec() const noexcept { return m_springSpec; }
+
+	void SetOnFrame(std::function<void(float)> callback) { m_onFrame = std::move(callback); }
+	void SetOnAnimationFinished(std::function<void(bool expanded)> callback) { m_onAnimationFinished = std::move(callback); }
+
+	/// @brief 内容裁剪揭示模式（true = 动画期间保持 m_content 为完整展开尺寸，靠面板裁剪平滑揭示）
+	void SetClipRevealContent(bool enabled) noexcept;
+	[[nodiscard]] bool IsClipRevealContent() const noexcept { return m_clipRevealContent; }
+
+	/// @brief 内容淡入淡出联动（true = 随展开进度同步调节内容透明度）
+	void SetFadeContent(bool enabled) noexcept;
+	[[nodiscard]] bool IsFadeContent() const noexcept { return m_fadeContent; }
+
+	/// @brief 从 m_content 子控件包围盒同步展开基准尺寸（便于包裹动态多子行组）
+	void SyncExpandedSizeFromContent();
+
+	[[nodiscard]] bool IsAnimating() const noexcept { return m_animating; }
+	[[nodiscard]] float GetExpandedExtent() const noexcept { return AxisTarget(); }
+
 private:
 
 	/// @brief 动画回调：按方向推导位置 + 尺寸（单动画值 s 驱动；详细设计 §2.1 公式）
@@ -109,7 +146,18 @@ private:
 	/// @brief 展开目标轴值（Down/Up = m_expandedRect.height；Left/Right = m_expandedRect.width）
 	float AxisTarget() const noexcept;
 
-	static constexpr int kToggleDurationMs = 200;	///< 尺寸过渡时长（内部常量，不开放配置——YAGNI）
+	static constexpr int kToggleDurationMs = 200;	///< 默认尺寸过渡时长
+
+	std::chrono::milliseconds m_duration{ kToggleDurationMs };
+	EasingCurve m_expandEasing{ Easing::EaseOut };
+	EasingCurve m_collapseEasing{ Easing::EaseIn };
+	std::optional<SpringSpec> m_springSpec;
+
+	bool m_clipRevealContent = false;
+	bool m_fadeContent = false;
+
+	std::function<void(float)> m_onFrame;
+	std::function<void(bool)> m_onAnimationFinished;
 
 	ExpandDirection m_direction = ExpandDirection::Down;	///< 展开方向
 

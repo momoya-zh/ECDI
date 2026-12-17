@@ -3,6 +3,7 @@
 #include "ECDI/Core/ECDIAssert.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace ECDI{
 
@@ -35,6 +36,80 @@ float ApplyEasing(Easing easing, float t) noexcept{
 
 	}
 
+}
+
+float CubicBezier::Evaluate(float t) const noexcept{
+	if (!std::isfinite(t) || !std::isfinite(x1) || !std::isfinite(y1) ||
+	    !std::isfinite(x2) || !std::isfinite(y2)){
+		return 0.0f;
+	}
+	if (t <= 0.0f){
+		return 0.0f;
+	}
+	if (t >= 1.0f){
+		return 1.0f;
+	}
+
+	const double cx1 = std::clamp(static_cast<double>(x1), 0.0, 1.0);
+	const double cx2 = std::clamp(static_cast<double>(x2), 0.0, 1.0);
+	const double cy1 = static_cast<double>(y1);
+	const double cy2 = static_cast<double>(y2);
+	const double targetX = static_cast<double>(t);
+
+	auto sampleX = [cx1, cx2](double u) noexcept -> double{
+		const double inv = 1.0 - u;
+		return 3.0 * inv * inv * u * cx1 + 3.0 * inv * u * u * cx2 + u * u * u;
+	};
+	auto sampleDerivX = [cx1, cx2](double u) noexcept -> double{
+		const double inv = 1.0 - u;
+		return 3.0 * inv * inv * cx1 + 6.0 * inv * u * (cx2 - cx1) + 3.0 * u * u * (1.0 - cx2);
+	};
+	auto sampleY = [cy1, cy2](double u) noexcept -> double{
+		const double inv = 1.0 - u;
+		return 3.0 * inv * inv * u * cy1 + 3.0 * inv * u * u * cy2 + u * u * u;
+	};
+
+	double lo = 0.0;
+	double hi = 1.0;
+	double u = targetX;
+
+	for (int iter = 0; iter < 8; ++iter){
+		const double err = sampleX(u) - targetX;
+		if (std::fabs(err) < 1e-6){
+			return static_cast<float>(sampleY(u));
+		}
+		if (err < 0.0){
+			lo = u;
+		}
+		else{
+			hi = u;
+		}
+		const double dx = sampleDerivX(u);
+		if (dx > 1e-6){
+			const double next = u - err / dx;
+			if (next > lo && next < hi){
+				u = next;
+				continue;
+			}
+		}
+		u = 0.5 * (lo + hi);
+	}
+
+	for (int iter = 0; iter < 16; ++iter){
+		const double err = sampleX(u) - targetX;
+		if (std::fabs(err) < 1e-6){
+			break;
+		}
+		if (err < 0.0){
+			lo = u;
+		}
+		else{
+			hi = u;
+		}
+		u = 0.5 * (lo + hi);
+	}
+
+	return static_cast<float>(sampleY(u));
 }
 
 }

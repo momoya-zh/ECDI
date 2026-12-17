@@ -1,6 +1,6 @@
 ﻿# ECDI 延期事项排期总表（roadmap-deferred）
 
-> 状态：v2.126（2026-12-11）｜Phase 52 自由曲线与贝塞尔矢量路径已收口 · 排期总表
+> 状态：v2.127（2026-12-16）｜Phase 53 动画系统表达力升级与平台 Shell 能力已收口 · 排期总表
 > 作用：汇总全项目延期 / 记账 / 待做 / 已收口决策及重启条件；详细三件套与验收读数见各 Phase 文档与 [docs/dev/README.md](README.md)。
 
 ## 1. Phase 7 平台抽象 + 测试体系（v1.0 转库前硬性前置；2026-08-15 裁决拆 7.1/7.2）
@@ -189,6 +189,7 @@
 
 ## 8. 修订记录
 
+- v2.127（2026-12-16）**Phase 53（动画系统表达力升级与平台 Shell 能力，关闭 `REQ-26` + `REQ-19-B`）实施并收口（用例 `688 → 702`，公共头 `105` 不变，文档 `236 → 237`）**：① `PlatformWindow` / `Window` / `Win32PlatformWindow` 新增 `RevealInFileManager` 与 `OpenExternal`（含参数校验与 `ShellExecuteFn` 测试缝）；② `AnimationManager` 新增 `SetDurationScale` / `SetReducedMotion`（0 倍率或无动效模式同步直达终值、零 timer）；③ `Easing` 新增 `CubicBezier` 与 `EasingCurve`（含 Fluent 2 预设），`Animation` 新增 `delay` 与解析解 `SpringAnimation`（同 token 替换自动继承速度）；④ `PaintContext` 新增 `PushOpacity`/`PopOpacity` 栈，`Widget` 新增 `SetOpacity`/`SetTranslation`；⑤ `CollapsiblePanel` 覆写 `ClipsChildren()` 并开放时长/曲线/弹簧/逐帧回调/裁剪揭示/内容淡入淡出与 `SyncExpandedSizeFromContent`。
 - v2.126（2026-12-11）**Phase 52（自由曲线与贝塞尔矢量路径）实施并收口（用例 `678 → 688`，公共头 `104 → 105`，文档 `235 → 236`，关闭 `#48`）**：① 新增 `ECDI/Core/Path.h`（`MoveTo`/`LineTo`/`QuadTo`/`CubicTo`/`Close` + `FillRule::NonZero/EvenOdd`）；② 贯通 `PaintContext::StrokePath/FillPath` → `RenderCommand` → `Renderer` DPI 缩放 → `RenderingBackend` / `RecordingBackend`；③ 实现纯 CPU `PathCoverage`（自适应 De Casteljau 细分、`uint64_t` 精确并集描边消除接缝、超采样扫描线填充），接入 `GDIBackend` 与 `GLRenderer` 并通过 `PathTests`（10 用例含 GDI/GL 双端像素对比）。
 - v2.125（2026-12-11）**Phase 51（API 易用性与移植前减债）实施并收口（用例 `670 → 678`，公共头 `102 → 104`，文档 `234 → 235`）**：① `Widget::EmplaceChild<T>` / `Widget::SetLayout<L>`、`Window::Show()` 自动结算脏布局与聚合公共头 `ECDI/ECDI.h`；② `cmake/ECDIGuiApp.cmake`（`ecdi_configure_gui_app`）支持用户侧直接以标准 `int main()` 启动 GUI 应用（`MinimalApp` 已迁移，零 `<Windows.h>` / `wWinMain`）；③ `Application` 引入原子 `RunState` 状态机与 `IsRunning()` 修复 `Run()` 前 `Exit()` 语义；④ 引入 `TextInputTarget` 与 `Widget::AsTextInputTarget()`，移除 `Window.cpp` 对 `TextBox.h` 与 `dynamic_cast<TextBox*>` 的耦合；⑤ 将 `audit/` 纳入 `.gitignore`。
 - v2.124（2026-12-11）**Phase 48（#90）、平滑滚动（#32 部分）、Phase 49 与 Phase 50（REQ-25）台账收口与四链终验确认（用例 670，公共头 102，文档 234）**：① 将 `#90`（Phase 48，`7f1f49a`，631→638）由「🔲 待做」迁入「✅ 已完成」；② 更新 `#32` 记账为平滑滚动已实现（`24fb1ff`，638→646），保留惯性/弹性滚动；③ 同步 Phase 49（`df92202`，653→664）与 Phase 50（`b526b61`，664→670，`REQ-25`）四构建链 Debug 全绿状态；④ 完成 `doc_lint` L01/L02 卫生修复与根目录临时产物清理。

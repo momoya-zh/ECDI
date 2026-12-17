@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace ECDI{
@@ -56,15 +57,35 @@ public:
 	/// @param onValue    值回调（每 tick 调用，含最终帧）
 	/// @param onFinished 完成回调（仅正常到达终点时调用；可选）
 	void Start(AnimationToken& token, float from, float to,
-	           std::chrono::milliseconds duration, Easing easing,
+	           std::chrono::milliseconds duration, EasingCurve easing,
 	           std::function<void(float)> onValue,
-	           std::function<void()> onFinished = nullptr);
+	           std::function<void()> onFinished = nullptr,
+	           std::chrono::milliseconds delay = std::chrono::milliseconds{0});
 
 	/// @brief 启动 Color 值动画（RGBA 四通道各自 lerp；其余同 float 重载）
 	void Start(AnimationToken& token, const Color& from, const Color& to,
-	           std::chrono::milliseconds duration, Easing easing,
+	           std::chrono::milliseconds duration, EasingCurve easing,
 	           std::function<void(const Color&)> onValue,
-	           std::function<void()> onFinished = nullptr);
+	           std::function<void()> onFinished = nullptr,
+	           std::chrono::milliseconds delay = std::chrono::milliseconds{0});
+
+	/// @brief 启动弹簧物理动画（同 token 替换时自动继承当前速度）
+	void StartSpring(AnimationToken& token, float from, float to,
+	                 const SpringSpec& spec,
+	                 std::function<void(float)> onValue,
+	                 std::function<void()> onFinished = nullptr,
+	                 std::optional<float> initialVelocity = std::nullopt,
+	                 std::chrono::milliseconds delay = std::chrono::milliseconds{0});
+
+	/// @brief 设置全局动画时长倍率（0.0f = 同步直达终值、不启 timer；默认 1.0f）
+	void SetDurationScale(float scale) noexcept;
+
+	[[nodiscard]] float GetDurationScale() const noexcept{ return m_durationScale; }
+
+	/// @brief 设置无动效模式（true = 同步直达终值、不启 timer；默认 false）
+	void SetReducedMotion(bool reduced) noexcept;
+
+	[[nodiscard]] bool IsReducedMotion() const noexcept{ return m_reducedMotion; }
 
 	/// @brief 显式取消动画（不调 onFinished；Tick 重入期间延迟删除）
 	void Cancel(AnimationToken& token);
@@ -111,6 +132,10 @@ private:
 	/// @brief 稳定删除条目（保持顺序——Tick 推进顺序确定性）
 	void EraseAt(size_t index);
 
+	[[nodiscard]] bool IsInstantMode() const noexcept{ return m_reducedMotion || m_durationScale <= 0.0f; }
+
+	[[nodiscard]] std::chrono::milliseconds ScaleDuration(std::chrono::milliseconds d) const noexcept;
+
 	PlatformWindow& m_platformWindow;	///< 能力接缝（StartTimer/StopTimer/Invalidate——唯一依赖）
 
 	std::vector<std::unique_ptr<Entry>> m_active;	///< 活动动画（unique_ptr 保 Entry 堆稳定——重入安全）
@@ -120,6 +145,10 @@ private:
 	bool m_timerRunning = false;		///< tick timer 运行标志（避免重复 StartTimer 重置周期）
 
 	bool m_ticking = false;				///< Tick 执行中标志（重入期间 Cancel/Replace 延迟删除）
+
+	float m_durationScale = 1.0f;		///< 全局时长倍率（0 = 无动效直达）
+
+	bool m_reducedMotion = false;		///< 全局无动效开关
 
 	std::function<void()> m_onTimerStarted;	///< timer 启动钩子（Window 重置 elapsed 锚点）
 

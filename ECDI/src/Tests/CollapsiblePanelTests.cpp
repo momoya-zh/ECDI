@@ -645,6 +645,147 @@ void Test80AnimationDrivesParentLayoutZeroLag()
 	EXPECT_FALSE(root.NeedsLayout());
 }
 
+// ── Phase 53（REQ-26-B/C/D）：可配时长/曲线/弹簧、逐帧回调、多行裁剪揭示与淡入淡出 ──
+
+void Test53ConfigurableDurationCurveAndSpring()
+{
+	Application app;
+	RenderServices services = CreateDefaultRenderServices();
+	Window& window = app.Create("ECDI_P53_Config", 400, 300, std::move(services));
+
+	auto panelOwned = std::make_unique<CollapsiblePanel>();
+	CollapsiblePanel* panel = panelOwned.get();
+	panel->SetSize(200, 100);
+	panel->SetAnimationDuration(std::chrono::milliseconds(400));
+	panel->SetEasing(EasingCurve::FluentDecelerate());
+	window.GetRootWidget().AddChild(std::move(panelOwned));
+
+	panel->SetExpanded(true);
+	AnimationManager& anim = window.GetAnimationManager();
+	anim.Tick(std::chrono::milliseconds(200));
+	EXPECT_TRUE(panel->IsAnimating());
+	EXPECT_TRUE(panel->GetHeight() > 60 && panel->GetHeight() < 100);
+
+	anim.Tick(std::chrono::milliseconds(250));
+	EXPECT_FALSE(panel->IsAnimating());
+	EXPECT_EQ(panel->GetHeight(), 100);
+
+	panel->SetSpringSpec(SpringSpec::Snappy());
+	panel->SetExpanded(false);
+	EXPECT_TRUE(panel->IsAnimating());
+	for (int i = 0; i < 120 && panel->IsAnimating(); ++i)
+	{
+		anim.Tick(std::chrono::milliseconds(16));
+	}
+	EXPECT_FALSE(panel->IsAnimating());
+	EXPECT_EQ(panel->GetHeight(), 0);
+
+	window.Release();
+}
+
+void Test53OnFrameAndFinishedCallbacks()
+{
+	Application app;
+	RenderServices services = CreateDefaultRenderServices();
+	Window& window = app.Create("ECDI_P53_Callbacks", 400, 300, std::move(services));
+
+	auto panelOwned = std::make_unique<CollapsiblePanel>();
+	CollapsiblePanel* panel = panelOwned.get();
+	panel->SetSize(200, 120);
+	panel->SetAnimationDuration(std::chrono::milliseconds(160));
+	window.GetRootWidget().AddChild(std::move(panelOwned));
+
+	int frameCount = 0;
+	bool finishedSeen = false;
+	bool finishedExpanded = false;
+	panel->SetOnFrame([&](float){ ++frameCount; });
+	panel->SetOnAnimationFinished([&](bool expanded){
+		finishedSeen = true;
+		finishedExpanded = expanded;
+	});
+
+	panel->SetExpanded(true);
+	AnimationManager& anim = window.GetAnimationManager();
+	for (int i = 0; i < 10; ++i)
+	{
+		anim.Tick(std::chrono::milliseconds(16));
+	}
+
+	EXPECT_EQ(frameCount, 10);
+	EXPECT_TRUE(finishedSeen);
+	EXPECT_TRUE(finishedExpanded);
+
+	window.Release();
+}
+
+void Test53ClipRevealMultiRowAndHitTestClip()
+{
+	Application app;
+	RenderServices services = CreateDefaultRenderServices();
+	Window& window = app.Create("ECDI_P53_ClipReveal", 400, 300, std::move(services));
+
+	auto panelOwned = std::make_unique<CollapsiblePanel>();
+	CollapsiblePanel* panel = panelOwned.get();
+	panel->SetClipRevealContent(true);
+	panel->SetSize(200, 10);
+	panel->GetContent()->SetLayout(std::make_unique<VerticalLayout>(4, true, 0));
+
+	Widget* row1 = nullptr;
+	Widget* row2 = nullptr;
+	{
+		auto r1 = std::make_unique<Widget>();
+		r1->SetSize(200, 30);
+		row1 = r1.get();
+		panel->GetContent()->AddChild(std::move(r1));
+
+		auto r2 = std::make_unique<Widget>();
+		r2->SetSize(200, 30);
+		row2 = r2.get();
+		panel->GetContent()->AddChild(std::move(r2));
+	}
+	panel->SyncExpandedSizeFromContent();
+	EXPECT_EQ(static_cast<int>(panel->GetExpandedExtent()), 64);
+
+	window.GetRootWidget().AddChild(std::move(panelOwned));
+	panel->SetExpanded(true);
+	window.GetAnimationManager().Tick(std::chrono::milliseconds(40));
+
+	// 内容容器保持完整展开高 64（不压扁子行），但面板裁剪使得越界行不可命中
+	EXPECT_EQ(panel->GetContent()->GetHeight(), 64);
+	EXPECT_TRUE(panel->GetHeight() > 0 && panel->GetHeight() < 64);
+	EXPECT_EQ(panel->HitTest(10, 50), nullptr);
+	(void)row1;
+	(void)row2;
+
+	window.Release();
+}
+
+void Test53FadeContentAndReducedMotion()
+{
+	Application app;
+	RenderServices services = CreateDefaultRenderServices();
+	Window& window = app.Create("ECDI_P53_Fade", 400, 300, std::move(services));
+	window.GetAnimationManager().SetReducedMotion(true);
+
+	auto panelOwned = std::make_unique<CollapsiblePanel>();
+	CollapsiblePanel* panel = panelOwned.get();
+	panel->SetSize(200, 100);
+	panel->SetFadeContent(true);
+	window.GetRootWidget().AddChild(std::move(panelOwned));
+
+	panel->SetExpanded(true);
+	EXPECT_FALSE(panel->IsAnimating());
+	EXPECT_EQ(panel->GetHeight(), 100);
+	EXPECT_NEAR(panel->GetContent()->GetOpacity(), 1.0f, 1e-4);
+
+	panel->SetExpanded(false);
+	EXPECT_FALSE(panel->IsAnimating());
+	EXPECT_EQ(panel->GetHeight(), 0);
+	EXPECT_NEAR(panel->GetContent()->GetOpacity(), 0.0f, 1e-4);
+
+	window.Release();
+}
+
 void ECDI::Test::RegisterCollapsiblePanelTests()
 {
     GetTestRegistry().Add("CollapsiblePanel.CollapseVisibilityPin", &Test30CollapseVisibilityPin);   // T30-7（Phase 30 批二）
@@ -669,4 +810,8 @@ void ECDI::Test::RegisterCollapsiblePanelTests()
     GetTestRegistry().Add("CollapsiblePanel.ContentFollowsGeometry",   &TestContentFollowsGeometry);
     GetTestRegistry().Add("CollapsiblePanel.RepeatedCollapseMemory",   &TestRepeatedCollapseMemory);
     GetTestRegistry().Add("CollapsiblePanel.DefaultCollapsedPresentation", &TestDefaultCollapsedPresentation);
+    GetTestRegistry().Add("CollapsiblePanel.ConfigurableDurationCurveAndSpring", &Test53ConfigurableDurationCurveAndSpring);
+    GetTestRegistry().Add("CollapsiblePanel.OnFrameAndFinishedCallbacks", &Test53OnFrameAndFinishedCallbacks);
+    GetTestRegistry().Add("CollapsiblePanel.ClipRevealMultiRowAndHitTestClip", &Test53ClipRevealMultiRowAndHitTestClip);
+    GetTestRegistry().Add("CollapsiblePanel.FadeContentAndReducedMotion", &Test53FadeContentAndReducedMotion);
 }

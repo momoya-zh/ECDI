@@ -256,6 +256,24 @@ public:
 	///          二者不同属正常（系统调整 / DPI 变更 / 最大化）。量化为**整数 DIP**。
 	/// @return 边界；**平台窗口未就绪 ⇒ 空 `Rect`**
 	[[nodiscard]] virtual Rect GetBounds() const = 0;
+
+	// ── ★ REQ-19-B：系统文件管理器定位 / 外部默认程序打开（S7 默认实现——既有替身零改动）──
+
+	/// @brief 在系统文件管理器中显示并选中指定路径（UTF-8）
+	/// @return true = 已成功拉起文件管理器；false = 路径非法或平台调用失败
+	[[nodiscard]] virtual bool RevealInFileManager(const std::string& path)
+	{
+		(void)path;
+		return false;
+	}
+
+	/// @brief 使用系统默认程序打开外部目标（URL 或文件/目录路径，UTF-8）
+	/// @return true = 已成功拉起；false = 目标非法或平台调用失败
+	[[nodiscard]] virtual bool OpenExternal(const std::string& target)
+	{
+		(void)target;
+		return false;
+	}
 };
 
 }

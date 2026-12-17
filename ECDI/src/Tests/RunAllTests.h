@@ -58,5 +58,6 @@ void RegisterLayoutInvalidationTests(); ///< ★ Phase 41（#79）：帧级布�
 void RegisterOverlayTests();            ///< ★ Phase 42（#81）：Window 级浮层根（T42-1..T42-16）
 void RegisterApiErgonomicsTests();      ///< ★ Phase 51：API 易用性与移植前减债（T51-1..T51-8）
 void RegisterPathTests();              ///< ★ Phase 52：自由曲线与贝塞尔矢量路径（T52-1..T52-10）
+void RegisterShellAndVisualTests();    ///< ★ Phase 53：Shell 打开/定位与 Widget 视觉通道（4 用例）
 
 } // namespace ECDI::Test

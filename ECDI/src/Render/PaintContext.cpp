@@ -3,6 +3,7 @@
 #include "ECDI/Render/PaintContext.h"
 
 #include <algorithm>   // (std::min)/(std::max)——括号防御 Windows min/max 宏
+#include <cmath>
 
 namespace ECDI {
 
@@ -24,7 +25,7 @@ namespace ECDI {
 
 	void PaintContext::DrawRect(const Rect& rect, const Color& color){
 
-		m_commands.emplace_back(DrawRectCommand{ rect, color });
+		m_commands.emplace_back(DrawRectCommand{ rect, ApplyOpacity(color) });
 
 	}
 
@@ -32,7 +33,7 @@ namespace ECDI {
 	                            const Color& color, const Font& font){
 
 		// 命令顺序 = 绘制顺序（控件先 DrawRect 背景再 DrawText 文本 → 文本叠背景）
-		m_commands.emplace_back(DrawTextCommand{ pos, text, color, font });
+		m_commands.emplace_back(DrawTextCommand{ pos, text, ApplyOpacity(color), font });
 
 	}
 
@@ -40,7 +41,7 @@ namespace ECDI {
 	                            float width, const Color& color){
 
 		// 原样进命令：宽度 float 契约层数据，GDI 端 lround 取整（后端实现细节）
-		m_commands.emplace_back(DrawLineCommand{ start, end, width, color });
+		m_commands.emplace_back(DrawLineCommand{ start, end, width, ApplyOpacity(color) });
 
 	}
 
@@ -51,7 +52,7 @@ namespace ECDI {
 		// ★ 原样进命令：钳制/归一化封在生成器（`NormalizeArc`）与后端；
 		//   契约层只保证「参数被传递」——与 DrawLine 的 width 同族（C33-9）
 		m_commands.emplace_back(DrawArcCommand{ center, radius, startAngleDeg,
-		                                        sweepAngleDeg, width, color });
+		                                        sweepAngleDeg, width, ApplyOpacity(color) });
 
 	}
 
@@ -59,7 +60,7 @@ namespace ECDI {
 	                                   const Color& color){
 
 		// 半径钳制封在后端（[0, min(w,h)/2]）——契约层只保证 cornerRadius >= 0
-		m_commands.emplace_back(DrawRoundedRectCommand{ rect, cornerRadius, color });
+		m_commands.emplace_back(DrawRoundedRectCommand{ rect, cornerRadius, ApplyOpacity(color) });
 
 	}
 
@@ -67,7 +68,7 @@ namespace ECDI {
 
 		// Image 值拷贝进命令：命令持有独立副本，调用方随后修改/释放不影响绘制；
 		// color 原样入命令（不在构造侧 Clamp），越界分量由后端消费前 Clamp（Color.h 契约）
-		m_commands.emplace_back(DrawImageCommand{ dest, image, color });
+		m_commands.emplace_back(DrawImageCommand{ dest, image, ApplyOpacity(color) });
 
 	}
 
@@ -115,20 +116,42 @@ namespace ECDI {
 
 	void PaintContext::DrawFocusRect(const Rect& rect, float cornerRadius, const Color& color){
 
-		m_commands.emplace_back(DrawFocusRectCommand{ rect, cornerRadius, color });
+		m_commands.emplace_back(DrawFocusRectCommand{ rect, cornerRadius, ApplyOpacity(color) });
 
 	}
 
 	void PaintContext::StrokePath(const Path& path, float width, const Color& color){
 
-		m_commands.emplace_back(StrokePathCommand{ path, width, color });
+		m_commands.emplace_back(StrokePathCommand{ path, width, ApplyOpacity(color) });
 
 	}
 
 	void PaintContext::FillPath(const Path& path, const Color& color, FillRule fillRule){
 
-		m_commands.emplace_back(FillPathCommand{ path, color, fillRule });
+		m_commands.emplace_back(FillPathCommand{ path, ApplyOpacity(color), fillRule });
 
+	}
+
+	void PaintContext::PushOpacity(float opacity){
+		const float clamped = std::isfinite(opacity)
+			? (std::max)(0.0f, (std::min)(1.0f, opacity))
+			: 1.0f;
+		m_effectiveOpacity *= clamped;
+		m_opacityStack.push_back(m_effectiveOpacity);
+	}
+
+	void PaintContext::PopOpacity(){
+		if (!m_opacityStack.empty()){
+			m_opacityStack.pop_back();
+		}
+		m_effectiveOpacity = m_opacityStack.empty() ? 1.0f : m_opacityStack.back();
+	}
+
+	Color PaintContext::ApplyOpacity(const Color& color) const noexcept{
+		if (m_effectiveOpacity >= 0.9999f){
+			return color;
+		}
+		return Color{ color.r, color.g, color.b, color.a * m_effectiveOpacity };
 	}
 
 	Size PaintContext::MeasureText(const Font& font, const std::string& text){

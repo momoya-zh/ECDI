@@ -462,6 +462,141 @@ void TestDestroyTokenOnCompletionFrame(){
 	EXPECT_FALSE(manager.HasActive());
 }
 
+// ── Phase 53（REQ-26-A/B）：时长倍率 / 无动效 / 贝塞尔 / 延时 / 弹簧 ────────
+
+void TestDurationScaleZeroInstantNoTimer(){
+	TestPlatformWindow platform;
+	AnimationManager manager(platform);
+	manager.SetDurationScale(0.0f);
+
+	AnimationToken token;
+	float lastValue = -1.0f;
+	bool finished = false;
+	manager.Start(token, 10.0f, 90.0f, 200ms, Easing::EaseOut,
+		[&](float v){ lastValue = v; },
+		[&]{ finished = true; });
+
+	EXPECT_NEAR(lastValue, 90.0f, 1e-4);
+	EXPECT_TRUE(finished);
+	EXPECT_FALSE(manager.HasActive());
+	EXPECT_EQ(platform.startCount, 0);
+	EXPECT_FALSE(platform.timerRunning);
+	EXPECT_EQ(platform.invalidateCount, 1);
+}
+
+void TestReducedMotionInstantAndReentrantSafety(){
+	TestPlatformWindow platform;
+	AnimationManager manager(platform);
+	manager.SetReducedMotion(true);
+
+	auto token = std::make_unique<AnimationToken>();
+	bool callbackRan = false;
+	bool finished = false;
+	manager.Start(*token, 0.0f, 50.0f, 200ms, Easing::Linear,
+		[&](float){
+			callbackRan = true;
+			token.reset();
+		},
+		[&]{ finished = true; });
+
+	EXPECT_TRUE(callbackRan);
+	EXPECT_FALSE(finished);
+	EXPECT_FALSE(manager.HasActive());
+	EXPECT_EQ(platform.startCount, 0);
+}
+
+void TestDurationScaleSlowAndFast(){
+	TestPlatformWindow platform;
+	AnimationManager manager(platform);
+	manager.SetDurationScale(0.5f);
+
+	AnimationToken token;
+	float val = 0.0f;
+	bool finished = false;
+	manager.Start(token, 0.0f, 100.0f, 200ms, Easing::Linear,
+		[&](float v){ val = v; },
+		[&]{ finished = true; });
+
+	manager.Tick(50ms);
+	EXPECT_NEAR(val, 50.0f, 1e-3);
+	EXPECT_FALSE(finished);
+
+	manager.Tick(50ms);
+	EXPECT_NEAR(val, 100.0f, 1e-3);
+	EXPECT_TRUE(finished);
+}
+
+void TestCubicBezierAndPresets(){
+	const CubicBezier decel = EasingCurve::Decelerate();
+	EXPECT_NEAR(decel.Evaluate(0.0f), 0.0f, 1e-6);
+	EXPECT_NEAR(decel.Evaluate(1.0f), 1.0f, 1e-6);
+	EXPECT_TRUE(decel.Evaluate(0.25f) > 0.5f);
+
+	const EasingCurve fluent = EasingCurve::FluentDecelerate();
+	EXPECT_TRUE(fluent.IsCubicBezier());
+	EXPECT_NEAR(fluent.Evaluate(0.0f), 0.0f, 1e-6);
+	EXPECT_NEAR(fluent.Evaluate(1.0f), 1.0f, 1e-6);
+	EXPECT_TRUE(fluent.Evaluate(0.3f) > 0.6f);
+}
+
+void TestDelayWaitsBeforeApplying(){
+	TestPlatformWindow platform;
+	AnimationManager manager(platform);
+
+	AnimationToken token;
+	std::vector<float> values;
+	bool finished = false;
+	manager.Start(token, 0.0f, 100.0f, 100ms, Easing::Linear,
+		[&](float v){ values.push_back(v); },
+		[&]{ finished = true; },
+		50ms);
+
+	manager.Tick(30ms);
+	EXPECT_TRUE(values.empty());
+	EXPECT_FALSE(finished);
+
+	manager.Tick(20ms);
+	EXPECT_EQ(values.size(), size_t{ 1 });
+	EXPECT_NEAR(values[0], 0.0f, 1e-4);
+	EXPECT_FALSE(finished);
+
+	manager.Tick(100ms);
+	EXPECT_TRUE(finished);
+	EXPECT_NEAR(values.back(), 100.0f, 1e-4);
+}
+
+void TestSpringConvergesAndInheritsVelocity(){
+	TestPlatformWindow platform;
+	AnimationManager manager(platform);
+
+	AnimationToken token;
+	float current = 0.0f;
+	bool reversedFinished = false;
+
+	manager.StartSpring(token, 0.0f, 200.0f, SpringSpec::Snappy(),
+		[&](float v){ current = v; });
+
+	manager.Tick(16ms);
+	manager.Tick(16ms);
+	const float midPos = current;
+	EXPECT_TRUE(midPos > 0.0f && midPos < 200.0f);
+
+	// 中途反向替换：自动继承正速度，第一帧不会瞬间跳变
+	manager.StartSpring(token, midPos, 0.0f, SpringSpec::Snappy(),
+		[&](float v){ current = v; },
+		[&]{ reversedFinished = true; });
+
+	manager.Tick(16ms);
+	EXPECT_TRUE(std::fabs(current - midPos) < 80.0f);
+
+	for (int i = 0; i < 120 && manager.HasActive(); ++i){
+		manager.Tick(16ms);
+	}
+	EXPECT_TRUE(reversedFinished);
+	EXPECT_NEAR(current, 0.0f, 1e-3);
+	EXPECT_FALSE(manager.HasActive());
+}
+
 
 void ECDI::Test::RegisterAnimationTests()
 {
@@ -479,6 +614,12 @@ void ECDI::Test::RegisterAnimationTests()
     GetTestRegistry().Add("Animation.ManagerDiesBeforeToken", &TestManagerDiesBeforeToken);
     GetTestRegistry().Add("Animation.DestroyTokenOnCompletionFrame", &TestDestroyTokenOnCompletionFrame);   // Phase 32/#61（审计 C2）
     GetTestRegistry().Add("Animation.ZeroDuration", &TestZeroDuration);
+    GetTestRegistry().Add("Animation.DurationScaleZeroInstantNoTimer", &TestDurationScaleZeroInstantNoTimer);
+    GetTestRegistry().Add("Animation.ReducedMotionInstantAndReentrantSafety", &TestReducedMotionInstantAndReentrantSafety);
+    GetTestRegistry().Add("Animation.DurationScaleSlowAndFast", &TestDurationScaleSlowAndFast);
+    GetTestRegistry().Add("Animation.CubicBezierAndPresets", &TestCubicBezierAndPresets);
+    GetTestRegistry().Add("Animation.DelayWaitsBeforeApplying", &TestDelayWaitsBeforeApplying);
+    GetTestRegistry().Add("Animation.SpringConvergesAndInheritsVelocity", &TestSpringConvergesAndInheritsVelocity);
 }
 
 } // namespace ECDI

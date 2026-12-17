@@ -109,6 +109,23 @@ public:
 	/// @brief 读取窗口边界（屏幕坐标、DIP、含边框总尺寸——如实反映系统当前值）
 	[[nodiscard]] Rect GetBounds() const override;
 
+	// ── ★ REQ-19-B：系统文件管理器定位 / 外部默认程序打开 ──────────────
+
+	/// @brief ShellExecuteW 测试缝类型（声明须在首个使用点之前——GCC 规则）
+	using ShellExecuteFn = INT_PTR (*)(HWND hwnd, const wchar_t* verb, const wchar_t* file,
+	                                   const wchar_t* params, int showCmd);
+
+	[[nodiscard]] bool RevealInFileManager(const std::string& path) override;
+	[[nodiscard]] bool OpenExternal(const std::string& target) override;
+
+	void SetShellExecuteForTests(ShellExecuteFn fn){ m_shellExecute = fn ? fn : &ShellExecuteAdapter; }
+
+	/// @brief 构造 `explorer.exe /select,"..."` 参数串（纯函数；非法字符返回空串）
+	[[nodiscard]] static std::wstring BuildRevealExplorerArgs(const std::string& utf8Path);
+
+	/// @brief 校验外部打开目标（拒绝空串、NUL 与 ASCII 控制字符）
+	[[nodiscard]] static bool IsValidOpenExternalTarget(const std::string& target) noexcept;
+
 	/// @brief DragFinish 测试缝类型（v1.1 拍板：函数指针——不出实现层、保 final）
 	/// @details 声明必须位于首个使用点之前——GCC 对成员函数形参不做延迟名字查找
 	/// （放在 private 区会令 MinGW 报 "'DragFinishFn' has not been declared"）
@@ -166,6 +183,11 @@ private:
 	/// @brief DragFinish 测试缝实现（类型定义见上方 public 区——此处只留适配器与成员）
 	static void DragFinishAdapter(HDROP hDrop);
 	DragFinishFn m_dragFinish = &DragFinishAdapter;
+
+	/// @brief ShellExecuteW 测试缝实现（类型定义见上方 public 区）
+	static INT_PTR ShellExecuteAdapter(HWND hwnd, const wchar_t* verb, const wchar_t* file,
+	                                     const wchar_t* params, int showCmd);
+	ShellExecuteFn m_shellExecute = &ShellExecuteAdapter;
 
 	/// @brief 最大化客户区校正（R4——rcWork 唯一基准，D-COMP-1：不引入补偿）
 	void AdjustMaximizedClientRect(HWND hwnd, RECT& rcClient);

@@ -3,7 +3,9 @@
 #include "ECDI/Animation/AnimationManager.h"
 #include "ECDI/Window/Window.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -53,9 +55,17 @@ void CollapsiblePanel::SetExpanded(bool expanded){
 			// 无窗口降级：瞬时展开（测试可测性——不依赖 AnimationManager/平台）
 			m_animating = false;
 
-			ApplyGeometry(AxisTarget());
+			const float target = AxisTarget();
+			ApplyGeometry(target);
 
 			Invalidate();
+
+			if (m_onFrame){
+				m_onFrame(target);
+			}
+			if (m_onAnimationFinished){
+				m_onAnimationFinished(true);
+			}
 
 			return;
 
@@ -63,18 +73,39 @@ void CollapsiblePanel::SetExpanded(bool expanded){
 
 		m_animating = true;
 
-		window->GetAnimationManager().Start(
-			m_sizeToken,
-			CurrentAxisValue(),
-			AxisTarget(),
-			std::chrono::milliseconds(kToggleDurationMs),
-			Easing::EaseOut,
-			[this](float s){
-				ApplyGeometry(s);   // onValue 内不显式 Invalidate——manager Tick 聚合（d4 契约）
-			},
-			[this]{
-				m_animating = false;
-			});
+		auto onValue = [this](float s){
+			ApplyGeometry(s);   // onValue 内不显式 Invalidate——manager Tick 聚合（d4 契约）
+			if (m_onFrame){
+				m_onFrame((std::max)(0.0f, s));
+			}
+		};
+		auto onFinished = [this]{
+			m_animating = false;
+			const bool doneExpanded = m_expanded;
+			if (m_onAnimationFinished){
+				m_onAnimationFinished(doneExpanded);
+			}
+		};
+
+		if (m_springSpec.has_value()){
+			window->GetAnimationManager().StartSpring(
+				m_sizeToken,
+				CurrentAxisValue(),
+				AxisTarget(),
+				*m_springSpec,
+				std::move(onValue),
+				std::move(onFinished));
+		}
+		else{
+			window->GetAnimationManager().Start(
+				m_sizeToken,
+				CurrentAxisValue(),
+				AxisTarget(),
+				m_duration,
+				m_expandEasing,
+				std::move(onValue),
+				std::move(onFinished));
+		}
 
 	}
 	else{
@@ -102,29 +133,58 @@ void CollapsiblePanel::SetExpanded(bool expanded){
 
 			Invalidate();
 
+			if (m_onFrame){
+				m_onFrame(0.0f);
+			}
+			if (m_onAnimationFinished){
+				m_onAnimationFinished(false);
+			}
+
 			return;
 
 		}
 
 		m_animating = true;
 
-		window->GetAnimationManager().Start(
-			m_sizeToken,
-			CurrentAxisValue(),
-			0.0f,
-			std::chrono::milliseconds(kToggleDurationMs),
-			Easing::EaseIn,
-			[this](float s){
-				ApplyGeometry(s);
-			},
-			[this]{
-				m_animating = false;
+		auto onValue = [this](float s){
+			ApplyGeometry(s);
+			if (m_onFrame){
+				m_onFrame((std::max)(0.0f, s));
+			}
+		};
+		auto onFinished = [this]{
+			m_animating = false;
 
-				// 折叠动画结束后才隐藏内容——动画期间尺寸渐缩、父 Clip 天然裁切（视觉自然）
-				SetContentVisible(false);
+			// 折叠动画结束后才隐藏内容——动画期间尺寸渐缩、父 Clip 天然裁切（视觉自然）
+			SetContentVisible(false);
 
-				Invalidate();
-			});
+			Invalidate();
+
+			const bool doneExpanded = m_expanded;
+			if (m_onAnimationFinished){
+				m_onAnimationFinished(doneExpanded);
+			}
+		};
+
+		if (m_springSpec.has_value()){
+			window->GetAnimationManager().StartSpring(
+				m_sizeToken,
+				CurrentAxisValue(),
+				0.0f,
+				*m_springSpec,
+				std::move(onValue),
+				std::move(onFinished));
+		}
+		else{
+			window->GetAnimationManager().Start(
+				m_sizeToken,
+				CurrentAxisValue(),
+				0.0f,
+				m_duration,
+				m_collapseEasing,
+				std::move(onValue),
+				std::move(onFinished));
+		}
 
 	}
 
@@ -331,6 +391,9 @@ void CollapsiblePanel::ApplyGeometry(float s){
 
 	const float h0 = m_expandedRect.height;
 
+	const float clampedS = (std::max)(0.0f, s);
+	const int intS = static_cast<int>(std::lround(clampedS));
+
 	// ★ 审计 M7 修复：位置是 s 的**纯函数**（由缓存锚定边 + s 整值推导）。
 	//   原实现读 `GetX()/GetY()`（= 上一次自己写过的位置）再叠加 `h0 - s` / `w0 - s`，
 	//   对 Down/Right（位置与 s 无关）无害，对 **Up/Left 逐帧累加 ⇒ 无界漂移**
@@ -357,33 +420,118 @@ void CollapsiblePanel::ApplyGeometry(float s){
 
 	case ExpandDirection::Down:   // top 锚定，位置不动
 		if (!parentManagesPosition) SetPosition(cx, cy);
-		Panel::SetSize(static_cast<int>(w0), static_cast<int>(s));
+		Panel::SetSize(static_cast<int>(w0), intS);
 		break;
 
 	case ExpandDirection::Up:     // bottom 锚定：y = 锚定底边 − s
-		if (!parentManagesPosition) SetPosition(cx, cy - static_cast<int>(s));
-		Panel::SetSize(static_cast<int>(w0), static_cast<int>(s));
+		if (!parentManagesPosition) SetPosition(cx, cy - intS);
+		Panel::SetSize(static_cast<int>(w0), intS);
 		break;
 
 	case ExpandDirection::Right:  // left 锚定，位置不动
 		if (!parentManagesPosition) SetPosition(cx, cy);
-		Panel::SetSize(static_cast<int>(s), static_cast<int>(h0));
+		Panel::SetSize(intS, static_cast<int>(h0));
 		break;
 
 	case ExpandDirection::Left:   // right 锚定：x = 锚定右边 − s
-		if (!parentManagesPosition) SetPosition(cx - static_cast<int>(s), cy);
-		Panel::SetSize(static_cast<int>(s), static_cast<int>(h0));
+		if (!parentManagesPosition) SetPosition(cx - intS, cy);
+		Panel::SetSize(intS, static_cast<int>(h0));
 		break;
 
 	}
 
 	if (m_content){
-		// 容器尺寸 = 展开基准的非动画轴 × 动画轴呈现值 s（与面板呈现一致）
-		const bool vertical = (m_direction == ExpandDirection::Down || m_direction == ExpandDirection::Up);
-		m_content->SetSize(vertical ? static_cast<int>(w0) : static_cast<int>(s),
-		                   vertical ? static_cast<int>(s)  : static_cast<int>(h0));
+		if (m_clipRevealContent){
+			m_content->SetSize(static_cast<int>(w0), static_cast<int>(h0));
+		}
+		else{
+			// 容器尺寸 = 展开基准的非动画轴 × 动画轴呈现值 s（与面板呈现一致）
+			const bool vertical = (m_direction == ExpandDirection::Down || m_direction == ExpandDirection::Up);
+			m_content->SetSize(vertical ? static_cast<int>(w0) : intS,
+			                   vertical ? intS  : static_cast<int>(h0));
+		}
+		if (m_fadeContent){
+			const float target = AxisTarget();
+			const float progress = (target > 0.0f)
+				? (std::max)(0.0f, (std::min)(1.0f, clampedS / target))
+				: (m_expanded ? 1.0f : 0.0f);
+			m_content->SetOpacity(progress);
+		}
 	}
 
+}
+
+void CollapsiblePanel::SetAnimationDuration(std::chrono::milliseconds duration) noexcept{
+	m_duration = (duration > std::chrono::milliseconds::zero())
+		? duration
+		: std::chrono::milliseconds::zero();
+}
+
+void CollapsiblePanel::SetClipRevealContent(bool enabled) noexcept{
+	if (m_clipRevealContent == enabled){
+		return;
+	}
+	m_clipRevealContent = enabled;
+	if (m_content){
+		ApplyGeometry(CurrentAxisValue());
+	}
+}
+
+void CollapsiblePanel::SetFadeContent(bool enabled) noexcept{
+	if (m_fadeContent == enabled){
+		return;
+	}
+	m_fadeContent = enabled;
+	if (m_content){
+		if (!m_fadeContent){
+			m_content->SetOpacity(1.0f);
+		}
+		else{
+			ApplyGeometry(CurrentAxisValue());
+		}
+	}
+}
+
+void CollapsiblePanel::SyncExpandedSizeFromContent(){
+	if (!m_content){
+		return;
+	}
+	const bool vertical = (m_direction == ExpandDirection::Down || m_direction == ExpandDirection::Up);
+	const int w0 = static_cast<int>(m_expandedRect.width);
+	const int h0 = static_cast<int>(m_expandedRect.height);
+	if (m_clipRevealContent){
+		m_content->SetSize(w0 > 0 ? w0 : GetWidth(), h0 > 0 ? h0 : GetHeight());
+	}
+	m_content->Arrange();
+
+	int maxExtent = 0;
+	const size_t count = m_content->GetChildCount();
+	for (size_t i = 0; i < count; ++i){
+		const Widget* child = m_content->GetChildAt(i);
+		if (child == nullptr || !child->IsVisible()){
+			continue;
+		}
+		const int extent = vertical
+			? (child->GetY() + child->GetHeight())
+			: (child->GetX() + child->GetWidth());
+		if (extent > maxExtent){
+			maxExtent = extent;
+		}
+	}
+
+	if (vertical){
+		m_expandedRect.height = static_cast<float>(maxExtent);
+	}
+	else{
+		m_expandedRect.width = static_cast<float>(maxExtent);
+	}
+
+	if (m_expanded && !m_animating){
+		ApplyGeometry(static_cast<float>(maxExtent));
+	}
+	else if (!m_expanded && !m_animating){
+		ApplyGeometry(0.0f);
+	}
 }
 
 void CollapsiblePanel::SetContentVisible(bool visible) noexcept{

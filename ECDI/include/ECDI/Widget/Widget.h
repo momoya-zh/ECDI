@@ -281,6 +281,18 @@ public:
 	///        `IsEnabled()` 无任何绘制消费者，加它只会产生语义为空的重绘请求）
 	void SetEnabled(bool e) { m_state.enabled = e; }
 
+	/// @brief 设置控件渲染透明度 [0, 1]（Phase 53 / REQ-26-D；纯视觉，不置布局脏）
+	void SetOpacity(float opacity);
+
+	[[nodiscard]] float GetOpacity() const noexcept { return m_opacity; }
+
+	/// @brief 设置控件视觉平移偏移（Phase 53 / REQ-26-D；纯视觉，不置布局脏）
+	void SetTranslation(float dx, float dy);
+
+	[[nodiscard]] float GetTranslationX() const noexcept { return m_translateX; }
+
+	[[nodiscard]] float GetTranslationY() const noexcept { return m_translateY; }
+
 	// ── Event Handling（子类 override 以响应事件）────
 
 	/// @brief 鼠标移动
@@ -558,6 +570,10 @@ private:
 
 	/// @brief 是否在**当前**派发中被移除（派发栈据此跳过本节点；`ReleaseDispatchChain` 清零）
 	bool m_removedDuringDispatch = false;
+
+	float m_opacity = 1.0f;			///< 渲染透明度（[0, 1]；默认 1.0，不触发额外开销）
+	float m_translateX = 0.0f;		///< 视觉平移 X（DIP）
+	float m_translateY = 0.0f;		///< 视觉平移 Y（DIP）
 
 protected:
 

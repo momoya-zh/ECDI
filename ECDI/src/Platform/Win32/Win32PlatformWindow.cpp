@@ -2138,4 +2138,64 @@ void Win32PlatformWindow::ApplyDwmEnhancements(HWND hwnd){
 
 }
 
+INT_PTR Win32PlatformWindow::ShellExecuteAdapter(HWND hwnd, const wchar_t* verb, const wchar_t* file,
+                                                   const wchar_t* params, int showCmd){
+	return reinterpret_cast<INT_PTR>(
+		::ShellExecuteW(hwnd, verb, file, params, nullptr, showCmd));
+}
+
+std::wstring Win32PlatformWindow::BuildRevealExplorerArgs(const std::string& utf8Path){
+	if (utf8Path.empty()){
+		return {};
+	}
+	for (char c : utf8Path){
+		const unsigned char uc = static_cast<unsigned char>(c);
+		if (c == '\0' || c == '"' || uc < 0x20 || uc == 0x7F){
+			return {};
+		}
+	}
+	std::wstring wide = UTF8ToWide(utf8Path);
+	if (wide.empty()){
+		return {};
+	}
+	for (wchar_t& wc : wide){
+		if (wc == L'/'){
+			wc = L'\\';
+		}
+	}
+	return L"/select,\"" + wide + L"\"";
+}
+
+bool Win32PlatformWindow::IsValidOpenExternalTarget(const std::string& target) noexcept{
+	if (target.empty()){
+		return false;
+	}
+	for (char c : target){
+		const unsigned char uc = static_cast<unsigned char>(c);
+		if (c == '\0' || uc < 0x20 || uc == 0x7F){
+			return false;
+		}
+	}
+	return true;
+}
+
+bool Win32PlatformWindow::RevealInFileManager(const std::string& path){
+	const std::wstring params = BuildRevealExplorerArgs(path);
+	if (params.empty()){
+		return false;
+	}
+	return m_shellExecute(m_hwnd, L"open", L"explorer.exe", params.c_str(), SW_SHOWNORMAL) > 32;
+}
+
+bool Win32PlatformWindow::OpenExternal(const std::string& target){
+	if (!IsValidOpenExternalTarget(target)){
+		return false;
+	}
+	const std::wstring wtarget = UTF8ToWide(target);
+	if (wtarget.empty()){
+		return false;
+	}
+	return m_shellExecute(m_hwnd, L"open", wtarget.c_str(), nullptr, SW_SHOWNORMAL) > 32;
+}
+
 }

@@ -492,6 +492,28 @@ void Widget::SetPosition(int x, int y){
 
 }
 
+void Widget::SetOpacity(float opacity){
+	const float clamped = std::isfinite(opacity)
+		? (std::max)(0.0f, (std::min)(1.0f, opacity))
+		: 1.0f;
+	if (std::fabs(m_opacity - clamped) < 1e-6f){
+		return;
+	}
+	m_opacity = clamped;
+	Invalidate();
+}
+
+void Widget::SetTranslation(float dx, float dy){
+	const float tx = std::isfinite(dx) ? dx : 0.0f;
+	const float ty = std::isfinite(dy) ? dy : 0.0f;
+	if (std::fabs(m_translateX - tx) < 1e-6f && std::fabs(m_translateY - ty) < 1e-6f){
+		return;
+	}
+	m_translateX = tx;
+	m_translateY = ty;
+	Invalidate();
+}
+
 void Widget::SetSize(int w, int h){
 
 	const float fw = static_cast<float>(w);
@@ -597,11 +619,11 @@ bool Widget::AutoSize(){
 
 void Widget::Paint(PaintContext& ctx,int offsetX,int offsetY){
 	
-	if (!IsVisible())
+	if (!IsVisible() || m_opacity <= 0.001f)
 		return;   // 9.5 R1：唯一例外路径——不 Push 不 Pop（天然平衡）
 
-	int x = offsetX + static_cast<int>(m_geometry.x);
-	int y = offsetY + static_cast<int>(m_geometry.y);
+	int x = offsetX + static_cast<int>(m_geometry.x) + static_cast<int>(std::lround(m_translateX));
+	int y = offsetY + static_cast<int>(m_geometry.y) + static_cast<int>(std::lround(m_translateY));
 
 	// Phase 27：视口剔除——`self` 为判据与下方 PushClip 消费的同一份几何
 	// （D27-B 单表达式，盯防⑦：出现第二个构造表达式即违规）。
@@ -611,6 +633,11 @@ void Widget::Paint(PaintContext& ctx,int offsetX,int offsetY){
 	                   m_geometry.width, m_geometry.height };
 	if (!ctx.IsRectVisible(self))
 		return;
+
+	const bool pushOpacity = (m_opacity < 0.9999f);
+	if (pushOpacity){
+		ctx.PushOpacity(m_opacity);
+	}
 
 	// 9.5 R1：自身边界入栈（绝对坐标 = Window 客户区；与 OnPaint 的 x/y 同源——不变量 I3）
 	// 嵌套交集：子控件被"父边界 ∩ 自身边界"自动裁剪（后端 IntersectClipRect 天然语义）
@@ -630,6 +657,9 @@ void Widget::Paint(PaintContext& ctx,int offsetX,int offsetY){
 	}
 
 	ctx.PopClip();   // 严格配对（不变量 I1：Paint 内无其他 return 路径）
+	if (pushOpacity){
+		ctx.PopOpacity();
+	}
 
 }
 

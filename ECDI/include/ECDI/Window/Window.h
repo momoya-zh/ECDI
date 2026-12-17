@@ -228,6 +228,14 @@ class Window : public PlatformWindowHost {
 		/// @pre 同 `SetBounds`（`Create` 返回后；★ 平台窗口未就绪 ⇒ 返回空 `Rect`）
 		[[nodiscard]] Rect GetBounds() const;
 
+		// ── ★ REQ-19-B：系统文件管理器定位 / 外部默认程序打开 ──────────────
+
+		/// @brief 在系统文件管理器中显示并选中指定路径（UTF-8；薄转发平台层）
+		[[nodiscard]] bool RevealInFileManager(const std::string& path);
+
+		/// @brief 使用系统默认程序打开外部目标（URL 或文件/目录路径，UTF-8；薄转发平台层）
+		[[nodiscard]] bool OpenExternal(const std::string& target);
+
 		// ── Phase 12：窗口状态（运行期——**Show() 之后**才有效）────────
 
 		/// @brief 最小化窗口——状态变化经 WindowStateChanged 事件回流

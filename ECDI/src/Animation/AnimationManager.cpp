@@ -2,6 +2,8 @@
 
 #include "ECDI/Platform/PlatformWindow.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <utility>
 
@@ -26,27 +28,82 @@ AnimationManager::~AnimationManager(){
 // ── 启动（d6 值回调式 + d7 token 替换键）────────────────────────────
 
 void AnimationManager::Start(AnimationToken& token, float from, float to,
-                             std::chrono::milliseconds duration, Easing easing,
+                             std::chrono::milliseconds duration, EasingCurve easing,
                              std::function<void(float)> onValue,
-                             std::function<void()> onFinished){
+                             std::function<void()> onFinished,
+                             std::chrono::milliseconds delay){
 
 	StartInternal(
 		token,
-		std::make_unique<FloatAnimation>(from, to, duration, easing, std::move(onValue)),
+		std::make_unique<FloatAnimation>(
+			from, to, ScaleDuration(duration), easing, std::move(onValue), ScaleDuration(delay)),
 		std::move(onFinished));
 
 }
 
 void AnimationManager::Start(AnimationToken& token, const Color& from, const Color& to,
-                             std::chrono::milliseconds duration, Easing easing,
+                             std::chrono::milliseconds duration, EasingCurve easing,
                              std::function<void(const Color&)> onValue,
-                             std::function<void()> onFinished){
+                             std::function<void()> onFinished,
+                             std::chrono::milliseconds delay){
 
 	StartInternal(
 		token,
-		std::make_unique<ColorAnimation>(from, to, duration, easing, std::move(onValue)),
+		std::make_unique<ColorAnimation>(
+			from, to, ScaleDuration(duration), easing, std::move(onValue), ScaleDuration(delay)),
 		std::move(onFinished));
 
+}
+
+void AnimationManager::StartSpring(AnimationToken& token, float from, float to,
+                                   const SpringSpec& spec,
+                                   std::function<void(float)> onValue,
+                                   std::function<void()> onFinished,
+                                   std::optional<float> initialVelocity,
+                                   std::chrono::milliseconds delay){
+
+	float velocity = 0.0f;
+	if (initialVelocity.has_value()){
+		velocity = *initialVelocity;
+	}
+	else if (token.m_state != nullptr && token.m_state->animationId != 0){
+		for (const auto& entry : m_active){
+			if (!entry->cancelled && entry->id == token.m_state->animationId){
+				velocity = entry->animation->CurrentVelocity();
+				break;
+			}
+		}
+	}
+
+	StartInternal(
+		token,
+		std::make_unique<SpringAnimation>(
+			from, to, spec, std::move(onValue), velocity, ScaleDuration(delay),
+			IsInstantMode() ? 1.0f : m_durationScale),
+		std::move(onFinished));
+
+}
+
+void AnimationManager::SetDurationScale(float scale) noexcept{
+	if (!std::isfinite(scale) || scale < 0.0f){
+		m_durationScale = 0.0f;
+	}
+	else{
+		m_durationScale = scale;
+	}
+}
+
+void AnimationManager::SetReducedMotion(bool reduced) noexcept{
+	m_reducedMotion = reduced;
+}
+
+std::chrono::milliseconds AnimationManager::ScaleDuration(std::chrono::milliseconds d) const noexcept{
+	if (d <= std::chrono::milliseconds::zero() || IsInstantMode()){
+		return std::chrono::milliseconds::zero();
+	}
+	const long long scaled = static_cast<long long>(
+		std::llround(static_cast<double>(d.count()) * static_cast<double>(m_durationScale)));
+	return std::chrono::milliseconds((std::max)(1LL, scaled));
 }
 
 void AnimationManager::StartInternal(AnimationToken& token, std::unique_ptr<Animation> animation,
@@ -61,6 +118,23 @@ void AnimationManager::StartInternal(AnimationToken& token, std::unique_ptr<Anim
 
 	// 替换式重启：同 token 旧动画静默移除（不调 onFinished——onFinished 触发契约）
 	DetachAnimation(*token.m_state);
+
+	if (IsInstantMode()){
+		std::shared_ptr<AnimationTokenState> state = token.m_state;
+		const std::uint64_t id = m_nextId++;
+		state->animationId = id;
+
+		animation->CompleteImmediately();
+		m_platformWindow.Invalidate();
+
+		if (state->alive && state->animationId == id){
+			state->animationId = 0;
+			if (onFinished){
+				onFinished();
+			}
+		}
+		return;
+	}
 
 	const bool wasEmpty = m_active.empty();
 
@@ -191,10 +265,18 @@ void AnimationManager::Tick(std::chrono::milliseconds elapsed){
 
 		}
 
-		// ② 推进（Advance 每次必触发 onValue——含最终帧）
-		anyApplied = true;
-
-		const bool finished = entry.animation->Advance(elapsed);
+		// ② 推进（Advance 每次必触发 onValue——含最终帧；delay 期间未触发时 DidApplyOnLastAdvance() 为 false）
+		bool finished = false;
+		if (IsInstantMode()){
+			entry.animation->CompleteImmediately();
+			finished = true;
+		}
+		else{
+			finished = entry.animation->Advance(elapsed);
+		}
+		if (entry.animation->DidApplyOnLastAdvance()){
+			anyApplied = true;
+		}
 
 		// ③ 推进期间被 Cancel（含自身 onValue 内）或 **token 失效**——移除，不调 onFinished
 		//（推进后立即检查：非完成路径的自身取消也要当帧出清，HasActive 即时反映。
